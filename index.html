@@ -838,7 +838,7 @@ let allSales = [];
 // Bump this on every release. It shows in the More tab, so when a rep
 // reports a problem you can ask what it says and know instantly whether
 // they are on the current build or a stale cached one.
-const APP_VERSION = 'v29 — 27 Nov 2026 (reps cancel orders instead of deleting)';
+const APP_VERSION = 'v30 — 02 Dec 2026 (cancel visible to ops)';
 
 let curFuel = 'Diesel';
 let curTerm = 'COD';
@@ -1810,8 +1810,16 @@ async function cancelSale(id) {
     (sale.litres||0).toLocaleString() + ' L comes out of your totals and graphs.\n\n' +
     'The order stays on record marked cancelled, and you can put it back.')) return;
 
+  // The stamps are what let the ops boards show this on their Cancelled
+  // strip. Without them a rep's cancellation would simply make the load
+  // vanish off the wall with no trace of who stood it down or when, and
+  // ops would be left ringing round to find out what happened.
   const r = await writeSale(
-    sb.from('sales').update({ status: 'cancelled' }).eq('id', id),
+    sb.from('sales').update({
+      status: 'cancelled',
+      cancelled_at: new Date().toISOString(),
+      cancelled_by: (currentProfile && currentProfile.full_name) || 'Rep app'
+    }).eq('id', id),
     'cancel this order');
   if (!r.ok) { alert('Order NOT cancelled.\n\n' + r.why); return; }
   await loadSales();
@@ -1825,8 +1833,12 @@ async function uncancelSale(id) {
   if (!confirm('Put this order back for ' + sale.customer + '?\n\n' +
     (sale.litres||0).toLocaleString() + ' L returns to your totals.')) return;
 
+  // Clearing the stamps takes it off the ops boards' Cancelled strip as
+  // well; leaving them would have it sitting on both lists at once.
   const r = await writeSale(
-    sb.from('sales').update({ status: 'pending' }).eq('id', id),
+    sb.from('sales').update({
+      status: 'pending', cancelled_at: null, cancelled_by: null
+    }).eq('id', id),
     'put this order back');
   if (!r.ok) { alert('Order NOT put back.\n\n' + r.why); return; }
   await loadSales();

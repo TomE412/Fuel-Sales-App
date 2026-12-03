@@ -77,6 +77,10 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--f
 
   /* Roomier tap targets — this is Munya marking deliveries with a thumb. */
   .deliver-btn{padding:10px 14px!important;font-size:14px!important;}
+  /* Big enough to press on purpose, still plainly smaller than the green
+     button so a thumb aiming for "delivered" cannot land on it. */
+  .cancel-x{width:34px!important;height:34px!important;font-size:15px!important;}
+  .ord-sep{height:28px!important;}
   .order-row{padding:10px!important;}
   .order-name{font-size:14px!important;}
   .order-litres{font-size:15px!important;}
@@ -184,6 +188,30 @@ border-radius:6px;font-family:var(--font);font-size:10.5px;font-weight:700;curso
 .undo-btn:hover{background:var(--amber-light);}
 .deliver-btn:active{transform:scale(0.97);}
 .deliver-btn:disabled{opacity:0.5;cursor:default;}
+/* CANCEL. Deliberately quiet and deliberately small: this board is tapped
+   on a wall and on a phone, and a red button the same size as the green one
+   sitting right beside it is a mis-tap that wipes a live 40,000 L order.
+   The hairline divider gives a stray thumb somewhere harmless to land. */
+/* The deliver button and the cross share one row. Without this wrapper
+   .ord-del is not a flex container, so the cross would stack underneath the
+   button and the divider would hang there as a stray 1px line.
+   Three classes deep on purpose, to beat `.ord-del .deliver-btn{width:100%}`
+   further down this stylesheet whatever order the rules end up in. */
+.del-row{display:flex;align-items:center;gap:6px;}
+.ord-del .del-row .deliver-btn{flex:1 1 auto;width:auto;}
+.ord-sep{width:1px;height:22px;background:var(--gray-border);flex-shrink:0;}
+.cancel-x{width:26px;height:26px;flex-shrink:0;display:inline-flex;align-items:center;
+  justify-content:center;background:transparent;color:var(--gray-text);
+  border:1px solid var(--gray-border);border-radius:6px;font-size:13px;line-height:1;
+  cursor:pointer;font-family:var(--font);padding:0;}
+.cancel-x:hover{border-color:var(--red);color:var(--red);background:var(--red-light);}
+.cancel-x:disabled{opacity:0.4;cursor:default;}
+.strip-hd{background:var(--gray-light);border-top:1px solid var(--gray-border);
+  border-bottom:1px solid var(--gray-border);padding:7px 12px;font-size:10.5px;
+  font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:#75756f;}
+.order-row.cancelled{opacity:0.52;}
+.order-name.struck{text-decoration:line-through;color:var(--gray-text);}
+.p-canc{background:var(--gray-light);color:#5a5a57;}
 .enroute-btn{width:100%;padding:6px 12px;margin-bottom:5px;background:#fff;color:var(--blue,#185FA5);
   border:1px solid var(--blue,#185FA5);border-radius:7px;font-family:var(--font);font-size:12px;
   font-weight:700;cursor:pointer;white-space:nowrap;}
@@ -209,7 +237,9 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .ord-rig{flex-shrink:0;width:152px;}
 .ord-rig .rigbtn{display:block;width:100%;overflow:hidden;text-overflow:ellipsis;text-align:center;}
 .ord-lit{flex-shrink:0;width:84px;}
-.ord-del{flex-shrink:0;width:124px;}
+/* 124px for the buttons as before, plus the 39px the cancel cross and its
+   divider take, so "Mark delivered" keeps its full label. */
+.ord-del{flex-shrink:0;width:163px;}
 .ord-del .deliver-btn{width:100%;}
 .ord-late{font-weight:700;color:var(--red);}
 .order-name.delivered{color:var(--gray-text);text-decoration:line-through;}
@@ -581,6 +611,107 @@ async function markDelivered(id) {
   }
 }
 
+/* ================= CANCEL AN ORDER =================
+
+   The customer stood the load down. Until now an order could only ever
+   move forwards, so one that was no longer happening had to be marked
+   delivered - which is a lie that then flows into every total - or left
+   on the wall for ever.
+
+   This writes status='cancelled', the same single update the rep app
+   makes. ops_admin_update_sales and accounts_update_sales already permit
+   it, and every board, view and report on this database already skips a
+   cancelled sale, so nothing downstream has to learn anything new.
+
+   .select() IS NOT OPTIONAL HERE. A write refused by row-level security
+   comes back as ZERO ROWS AND NO ERROR. Without it a refusal is
+   indistinguishable from success, and the board would say the order was
+   cancelled while the database quietly kept it - which is exactly the bug
+   that had reps believing they could not delete a sale. */
+async function cancelOrder(id) {
+  const s = (allSales || []).find(x => String(x.id) === String(id));
+  if (!s) return;
+
+  // Read the booking BEFORE the confirm, so the question can name the
+  // truck that is about to be freed.
+  const a = ASSIGN[String(id)];
+  const v = a ? byId(FLEET.vehicles, a.vehicle_id) : null;
+  const rigName = a ? ((v && v.fleet_no) || 'The booked truck') : null;
+
+  let msg = 'Cancel this order?\n\n' +
+    s.customer + '\n' +
+    (s.litres || 0).toLocaleString() + ' L  ·  ' +
+    (fmtDate(s.deliveryDate) || 'no delivery date') + '\n' +
+    'Logged by ' + (s.rep || 'unknown');
+  if (rigName) msg += '\n\n' + rigName + ' is booked for this load. ' +
+    'Cancelling frees it for another run.';
+  msg += '\n\nIt comes off the board and out of every total and graph. ' +
+    'It can be put back from the Cancelled strip.';
+  if (!confirm(msg)) return;
+
+  document.querySelectorAll('.cancel-x').forEach(b => b.disabled = true);
+  try {
+    const { data, error } = await sb.from('sales')
+      .update({
+        status: 'cancelled',
+        cancelled_at: new Date().toISOString(),
+        cancelled_by: DASH_WHO || 'Dashboard'
+      })
+      .eq('id', id)
+      .select('id');
+    if (error) throw new Error(error.message);
+    if (!data || !data.length) throw new Error(
+      'The database would not allow it.\n\nThat almost always means this ' +
+      'account does not have permission to cancel an order. Nothing has ' +
+      'been changed — the order is exactly as it was.');
+
+    // Release the truck. Attempted ONLY when one is actually booked: a
+    // delete that matches no row is not a refusal, there was simply
+    // nothing to release, and treating the two alike would cry wolf on
+    // every unassigned load.
+    if (a) {
+      const r = await sb.from('delivery_assignment')
+        .delete().eq('sale_id', Number(id)).select('sale_id');
+      if (r.error || !r.data || !r.data.length) {
+        alert('The order IS cancelled, but ' + rigName + ' could NOT be ' +
+              'released.\n\nTake it off the load by hand, or it will keep ' +
+              'showing as busy on a load nobody is doing.');
+      } else {
+        delete ASSIGN[String(id)];
+      }
+    }
+    await fetchData();
+  } catch (e) {
+    alert('Order NOT cancelled.\n\n' + ((e && e.message) || e));
+  } finally {
+    document.querySelectorAll('.cancel-x').forEach(b => b.disabled = false);
+  }
+}
+
+// The way back. Deliberately returns the order to 'pending' rather than to
+// whatever it was before: cancel is only ever offered on a load that has
+// not been delivered, so pending is the only state it can have come from.
+async function uncancelOrder(id) {
+  const s = (allSales || []).find(x => String(x.id) === String(id));
+  if (!s) return;
+  if (!confirm('Put this order back on the board?\n\n' +
+      s.customer + '\n' + (s.litres || 0).toLocaleString() + ' L\n\n' +
+      'It comes back as outstanding and will need a truck assigning again.')) return;
+  try {
+    const { data, error } = await sb.from('sales')
+      .update({ status: 'pending', cancelled_at: null, cancelled_by: null })
+      .eq('id', id)
+      .select('id');
+    if (error) throw new Error(error.message);
+    if (!data || !data.length) throw new Error(
+      'The database would not allow it — this account may not have ' +
+      'permission. Nothing has changed.');
+    await fetchData();
+  } catch (e) {
+    alert('Could not put it back.\n\n' + ((e && e.message) || e));
+  }
+}
+
 /* ================= ON ITS WAY =================
    The middle stage of a delivery: the truck has actually left the yard.
    Assigning a rig only says a truck is BOOKED for the load; this says it
@@ -801,7 +932,7 @@ function resetSync(){
 
 const SALES_COLS = 'id,sale_date,delivery_date,payment_due,payment_term,' +
   'followup_date,created_at,updated_at,customer,location,litres,fuel_type,' +
-  'rep_name,status,paid,invoiced,notes';
+  'rep_name,status,paid,invoiced,notes,cancelled_at,cancelled_by';
 
 // Pulled out of fetchData so the incremental merge and the full reload
 // map rows exactly the same way.
@@ -825,7 +956,9 @@ function mapSale(s){
     paid: s.paid,
     invoiced: !!s.invoiced,
     notes: s.notes || '',
-    created_at: s.created_at
+    created_at: s.created_at,
+    cancelled_at: s.cancelled_at || null,
+    cancelled_by: s.cancelled_by || ''
   };
 }
 
@@ -2174,6 +2307,21 @@ function renderAll() {
     return days <= 7 && days >= -7;
   });
 
+  // Cancelled within the last 7 days, newest first.
+  //
+  // Bounded off cancelled_at and NOT off updated_at: any later edit touches
+  // updated_at, so a long-dead order would climb back onto the strip the
+  // moment anything else about it changed. An order cancelled before this
+  // column existed carries no stamp and simply never appears, which is
+  // right - it is old news, and the strip is there to catch mistakes made
+  // in the last few days.
+  const cancelledSales = allSales.filter(s => {
+    if (s.status !== 'cancelled' || !s.cancelled_at) return false;
+    const t = new Date(s.cancelled_at).getTime();
+    if (isNaN(t)) return false;
+    return (Date.now() - t) <= 7 * DAY_MS;
+  }).sort((a, b) => String(b.cancelled_at).localeCompare(String(a.cancelled_at)));
+
   BOARD = upcomingSales;
   document.getElementById('week-count').textContent = upcomingSales.length + ' · ' +
     upcomingSales.reduce((t,x) => t + (x.litres||0), 0).toLocaleString() + ' L';
@@ -2219,7 +2367,7 @@ function renderAll() {
         </div>
         <div class="ord-rig">${rigBadge(s.id)}</div>
         <div class="order-litres ord-lit">${(s.litres||0).toLocaleString()} L</div>
-        <div class="ord-del">${enRouteCell(s.id)}<button class="deliver-btn" onclick="markDelivered('${s.id}')">✓ Mark delivered</button></div>
+        <div class="ord-del">${enRouteCell(s.id)}<div class="del-row"><button class="deliver-btn" onclick="markDelivered('${s.id}')">✓ Mark delivered</button><div class="ord-sep"></div><button class="cancel-x" title="Cancel this order" onclick="cancelOrder('${s.id}')">✗</button></div></div>
       </div>`;
     }).join('');
   } else {
@@ -2227,6 +2375,32 @@ function renderAll() {
   }
 // DELIVERED LIST
   const delEl = document.getElementById('delivered-list');
+  // The cancelled strip rides INSIDE this panel rather than in a panel of
+  // its own, so the wall layout is untouched on a day when nothing has
+  // been cancelled - which is most days.
+  const cancRows = !cancelledSales.length ? '' :
+    '<div class="strip-hd">✗ Cancelled · last 7 days</div>' +
+    cancelledSales.map(s => {
+      const when = enRouteWhen(s.cancelled_at);
+      const who  = s.cancelled_by ? ' by ' + escHtml(s.cancelled_by) : '';
+      const dd = (s.deliveryDate||'').split('T')[0];
+      const d = dd ? new Date(dd+'T00:00:00') : null;
+      return `<div class="order-row cancelled">
+        <div class="date-box" style="background:var(--gray-light);border-color:var(--gray-border);">
+          <div class="date-num" style="color:var(--gray-text);">${d?String(d.getDate()).padStart(2,'0'):'—'}</div>
+          <div class="date-mon" style="color:var(--gray-text);">${d?MN[d.getMonth()]:''}</div>
+        </div>
+        <div style="flex:1;min-width:0;">
+          <div class="order-name struck">${escHtml(s.customer)}<span class="pill p-canc">✗ Cancelled</span></div>
+          <div class="order-meta">${escHtml(s.location || '—')} · ${escHtml(s.rep)} · cancelled ${when}${who}</div>
+        </div>
+        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px;flex-shrink:0;">
+          <div class="order-litres" style="color:var(--gray-text);">${(s.litres||0).toLocaleString()} L</div>
+          <button class="undo-btn" onclick="uncancelOrder('${s.id}')">↩ Put it back</button>
+        </div>
+      </div>`;
+    }).join('');
+
   if (deliveredSales.length) {
     delEl.innerHTML = deliveredSales.map(s => {
       const dd = (s.deliveryDate||'').split('T')[0];
@@ -2246,9 +2420,9 @@ function renderAll() {
           <button class="undo-btn" onclick="undoDelivered('${s.id}')">↩ Not delivered</button>
         </div>
       </div>`;
-    }).join('');
+    }).join('') + cancRows;
   } else {
-    delEl.innerHTML = '<div class="empty-msg">No completed deliveries yet</div>';
+    delEl.innerHTML = '<div class="empty-msg">No completed deliveries yet</div>' + cancRows;
   }
 
   // YEAR CHART
@@ -2319,7 +2493,11 @@ function renderAll() {
 
   // NEW ORDER ALERTS
   if (!isFirstLoad) {
-    const newOrders = allSales.filter(s => !lastKnownIds.has(String(s.id)));
+    // A load logged and then cancelled while this screen was away is not
+    // news. Without this guard the board would chime, flash the banner and
+    // read out an order that no longer exists.
+    const newOrders = allSales.filter(s =>
+      !lastKnownIds.has(String(s.id)) && s.status !== 'cancelled');
     newOrders.forEach(s => {
       const banner = document.getElementById('alert-banner');
       document.getElementById('alert-text').textContent = `New order! ${s.rep} → ${s.customer} · ${(s.litres||0).toLocaleString()} L`;

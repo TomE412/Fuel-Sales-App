@@ -343,7 +343,10 @@ color:var(--text);background:#F4F4F2;border-radius:8px;padding:12px 13px;
 max-height:50vh;overflow-y:auto;}
 .ord-rig{flex-shrink:0;width:152px;}
 .ord-lit{font-size:13px;font-weight:700;font-family:var(--mono);flex-shrink:0;width:78px;text-align:right;}
-.ord-del{flex-shrink:0;width:148px;}
+/* 148px for the buttons as before, plus the 39px the cancel cross and its
+   divider take, so "Mark delivered" keeps its full label instead of being
+   squeezed into wrapping. */
+.ord-del{flex-shrink:0;width:187px;}
 .rigbtn{display:block;width:100%;padding:4px 9px;border:1px solid var(--line);background:#fff;
 color:var(--muted);border-radius:99px;font-family:var(--font);font-size:11px;font-weight:600;
 cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;}
@@ -356,6 +359,22 @@ border-radius:7px;font-family:var(--font);font-size:12px;font-weight:700;cursor:
 .undo-btn{width:100%;padding:5px 10px;background:#fff;color:var(--amber);
 border:1px solid var(--amber);border-radius:7px;font-family:var(--font);font-size:11px;
 font-weight:700;cursor:pointer;}
+/* CANCEL. The deliver button and the cancel cross share this row; the cross
+   is deliberately small and quiet, with a hairline between them so a thumb
+   aiming for "delivered" has somewhere harmless to land. */
+.del-row{display:flex;align-items:center;gap:6px;}
+.del-row .deliver-btn{flex:1 1 auto;width:auto;}
+.ord-sep{flex:0 0 1px;width:1px;height:22px;background:var(--line);}
+.cancel-x{flex:0 0 auto;width:26px;height:26px;display:inline-flex;align-items:center;
+justify-content:center;background:transparent;color:var(--muted);border:1px solid var(--line);
+border-radius:6px;font-size:13px;line-height:1;cursor:pointer;font-family:var(--font);padding:0;}
+.cancel-x:hover{border-color:var(--red);color:var(--red);background:var(--red-light);}
+.cancel-x:disabled{opacity:.4;cursor:default;}
+.strip-hd{background:#F4F4F2;border-top:1px solid var(--line);border-bottom:1px solid var(--line);
+padding:7px 12px;font-size:10.5px;font-weight:700;text-transform:uppercase;
+letter-spacing:.07em;color:var(--muted);}
+.order-name.struck{text-decoration:line-through;color:var(--muted);}
+.p-canc{background:#F4F4F2;color:#5a5a57;}
 .enroute-btn{width:100%;padding:6px 10px;margin-bottom:5px;background:#fff;color:var(--blue);
 border:1px solid var(--blue);border-radius:7px;font-family:var(--font);font-size:11.5px;
 font-weight:700;cursor:pointer;}
@@ -442,6 +461,10 @@ margin:2px 0 12px;cursor:pointer;color:var(--text);}
   .ord-del>*{flex:1;}
   .enroute-btn,.enroute-on{margin-bottom:0;padding:10px 8px;font-size:12px;}
   .deliver-btn,.undo-btn{padding:10px 8px;font-size:12.5px;}
+  /* Big enough to press on purpose, still plainly smaller than the green
+     button so a thumb aiming for "delivered" cannot land on it. */
+  .cancel-x{width:34px;height:34px;font-size:15px;}
+  .ord-sep{height:28px;}
   .notebtn{font-size:11.5px;padding:5px 11px;}
 
   /* Five tabs will not fit across 390px. .mtabs already scrolls; this stops
@@ -1034,6 +1057,14 @@ function DEPOT(){
 }
 
 let SALES=[], CHASE={due_now:[],overdue:[]}, RIPE=[], BOOK=[];
+/* Cancelled loads are kept in their OWN list, and SALES goes on excluding
+   them in the query.
+
+   The alternative - letting cancelled rows into SALES and filtering at each
+   point of use - would mean auditing the map markers, the route builder, the
+   fleet panel and the ripeness board, any one of which would then show a load
+   nobody is doing. This array feeds one strip and nothing else. */
+let CANCELLED=[];
 let BOARD=[], ROUTES=[], PLACES=[], TRUCKS=[], SETTINGS={road_factor:1.3,ors_key:null}, CUSTNAMES=[];
 let PROSPECTS=[];
 let tab='due_now', pat='all', bkSort={k:'ripeness_pct',d:-1};
@@ -1273,12 +1304,20 @@ async function loadBoard(){
   }catch(e){ console.warn('board',e); }
 }
 
+// Local date parts, never toISOString(): that converts to UTC first, so for
+// the two hours after midnight in Harare it hands back YESTERDAY's date and
+// silently widens the window by a day.
+function daysAgoLocalISO(n){
+  const d=new Date(); d.setDate(d.getDate()-n);
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+
+         String(d.getDate()).padStart(2,'0');
+}
+
 async function loadSales(){
   try{
-    const from=new Date(); from.setDate(from.getDate()-60);
     const {data,error}=await withTimeout(sb.from('sales')
       .select('id,customer,customer_id,location,litres,fuel_type,sale_date,delivery_date,status,delivered_at,notes,rep_name')
-      .gte('sale_date',from.toISOString().split('T')[0])
+      .gte('sale_date',daysAgoLocalISO(60))
       .neq('status','cancelled')
       .order('delivery_date',{ascending:true}), 10000);
     if(error) throw error;
@@ -1291,10 +1330,34 @@ async function loadSales(){
     try{ SALES=JSON.parse(localStorage.getItem('ops_sales')||'[]'); }catch(_){ SALES=[]; }
     setLive(false);
   }
+  await loadCancelled();
   renderDeliveries();
   renderFleetPanel();
   if(mapReady){ drawOrders(); drawFleet(); renderLayerToggles(); }
   if(page==='routes'&&curRoute) renderRoute();
+}
+
+/* The cancelled strip's data. A separate, deliberately tiny read: on a normal
+   day it comes back with nothing at all.
+
+   Bounded on cancelled_at rather than updated_at, because any later edit
+   touches updated_at and a long-dead order would climb back onto the strip
+   the moment anything else about it changed. Never allowed to break the
+   board - a failure here just leaves the strip empty. */
+async function loadCancelled(){
+  try{
+    const {data,error}=await withTimeout(sb.from('sales')
+      .select('id,customer,location,litres,fuel_type,sale_date,delivery_date,status,cancelled_at,cancelled_by,rep_name')
+      .eq('status','cancelled')
+      .gte('cancelled_at',daysAgoLocalISO(7))
+      .order('cancelled_at',{ascending:false}), 8000);
+    if(error) throw error;
+    CANCELLED=data||[];
+    try{localStorage.setItem('ops_cancelled',JSON.stringify(CANCELLED));}catch(e){}
+  }catch(e){
+    try{ CANCELLED=JSON.parse(localStorage.getItem('ops_cancelled')||'[]'); }
+    catch(_){ CANCELLED=[]; }
+  }
 }
 
 async function loadChase(){
@@ -1441,13 +1504,20 @@ function renderDeliveries(){
     ? due.map(s => loadRow(s, t0, false)).join('')
     : '<div class="empty">Nothing outstanding — every order is marked delivered.</div>';
 
+  // The cancelled strip rides inside the delivered panel rather than taking
+  // a panel of its own, so on a normal day - when nothing has been
+  // cancelled - the screen looks exactly as it did before.
+  const cancRows = !(CANCELLED || []).length ? '' :
+    '<div class="strip-hd">✗ Cancelled · last 7 days</div>' +
+    CANCELLED.map(s => loadRow(s, t0, false, true)).join('');
+
   const del = document.getElementById('done-list');
-  if (del) del.innerHTML = done.length
+  if (del) del.innerHTML = (done.length
     ? done.map(s => loadRow(s, t0, true)).join('')
-    : '<div class="empty">Nothing delivered in the last week.</div>';
+    : '<div class="empty">Nothing delivered in the last week.</div>') + cancRows;
 }
 
-function loadRow(s, t0, isDone){
+function loadRow(s, t0, isDone, isCancelled){
   const dd = delDay(s);
   const d = dd ? new Date(dd + 'T00:00:00') : null;
   const days = d ? Math.round((d.getTime() - t0) / 86400000) : null;
@@ -1455,7 +1525,7 @@ function loadRow(s, t0, isDone){
   // Urgency, not a palette: the box colour says late / today / ahead and the
   // words repeat it, because a long customer name truncates and must never be
   // able to hide that a load is late.
-  const kind = isDone ? 'done'
+  const kind = isCancelled ? 'canc' : isDone ? 'done'
     : days === null ? 'none' : days < 0 ? 'late' : days === 0 ? 'today' : 'ahead';
   const box = {
     late:  ['var(--red-light)',   'var(--red)',   'var(--red-dark)'],
@@ -1463,6 +1533,8 @@ function loadRow(s, t0, isDone){
     ahead: ['var(--green-light)', 'var(--green)', 'var(--green-dark)'],
     done:  ['var(--green-light)', 'var(--green)', 'var(--green-dark)'],
     none:  ['#F4F4F2',            'var(--line)',  'var(--muted)'],
+    // Grey, because a cancelled load has no urgency left to report.
+    canc:  ['#F4F4F2',            'var(--line)',  'var(--muted)'],
   }[kind];
   const urg = kind === 'late'
       ? '  ·  <span class="ord-late">' + (-days) + ' day' + (days === -1 ? '' : 's') + ' late</span>'
@@ -1472,14 +1544,35 @@ function loadRow(s, t0, isDone){
       ? '  ·  no delivery date'
     : '';
 
-  const act = isDone
+  const act = isCancelled
+    ? '<button class="undo-btn" onclick="uncancelOrder(\'' + s.id + '\')">↩ Put it back</button>'
+    : isDone
     ? '<button class="undo-btn" onclick="undoDelivered(\'' + s.id + '\')">↩ Not delivered</button>'
+    // The deliver button and the cancel \u2717 share one row, because this cell
+    // otherwise stacks full-width buttons and the \u2717 would end up as wide as
+    // "Mark delivered".
+    //
+    // Small, grey and behind a divider on purpose: this board is worked with
+    // a thumb in a lay-by, and a red button the size of the green one right
+    // beside it is a mis-tap that wipes a live load.
     : enRouteCell(s.id) +
-      '<button class="deliver-btn" onclick="markDelivered(\'' + s.id + '\')">' +
-        '<span class="lbl-long">\u2713 Mark delivered</span>' +
-        '<span class="lbl-short">\u2713 Delivered</span></button>';
+      '<div class="del-row">' +
+        '<button class="deliver-btn" onclick="markDelivered(\'' + s.id + '\')">' +
+          '<span class="lbl-long">\u2713 Mark delivered</span>' +
+          '<span class="lbl-short">\u2713 Delivered</span></button>' +
+        '<div class="ord-sep"></div>' +
+        '<button class="cancel-x" title="Cancel this order" ' +
+          'onclick="cancelOrder(\'' + s.id + '\')">&#10007;</button>' +
+      '</div>';
 
-  return '<div class="order-row' + (isDone ? ' done' : '') + '">' +
+  // Who cancelled it and when, standing in for the urgency note: a
+  // cancelled load has no urgency left to report.
+  const cancNote = isCancelled
+    ? '  ·  cancelled ' + esc(enRouteWhen(s.cancelled_at) || '') +
+      (s.cancelled_by ? ' by ' + esc(s.cancelled_by) : '')
+    : '';
+
+  return '<div class="order-row' + (isDone || isCancelled ? ' done' : '') + '">' +
     '<div class="date-box" style="background:' + box[0] + ';border:1px solid ' + box[1] + ';" ' +
       'title="Delivery: ' + esc(dd || 'not set') + '">' +
       '<div class="date-num" style="color:' + box[2] + ';">' +
@@ -1488,9 +1581,11 @@ function loadRow(s, t0, isDone){
         (d ? FM_MN[d.getMonth()].toUpperCase() : 'TBC') + '</div>' +
     '</div>' +
     '<div class="ord-mid">' +
-      '<div class="order-name">' + esc(s.customer || '—') + fuelPill(s.fuel_type) + '</div>' +
+      '<div class="order-name' + (isCancelled ? ' struck' : '') + '">' +
+        esc(s.customer || '—') + fuelPill(s.fuel_type) +
+        (isCancelled ? '<span class="pill p-canc">&#10007; Cancelled</span>' : '') + '</div>' +
       '<div class="order-meta">' + esc(s.location || '—') +
-        (s.rep_name ? '  ·  ' + esc(s.rep_name) : '') + urg + '</div>' +
+        (s.rep_name ? '  ·  ' + esc(s.rep_name) : '') + urg + cancNote + '</div>' +
             // A button, not the note. A pin as well when there is a link in it, so
       // a location worth opening is visible without tapping through.
       (String(s.notes || '').trim()
@@ -1500,7 +1595,10 @@ function loadRow(s, t0, isDone){
           '</button>'
         : '') +
     '</div>' +
-    '<div class="ord-rig">' + rigBadge(s.id) + '</div>' +
+    // No rig cell on a cancelled load. Its booking was released when it was
+    // cancelled, so rigBadge would draw an "Assign" button inviting someone
+    // to put a truck on a load nobody is doing.
+    (isCancelled ? '' : '<div class="ord-rig">' + rigBadge(s.id) + '</div>') +
     '<div class="ord-lit">' + (+s.litres || 0).toLocaleString() + ' L</div>' +
     '<div class="ord-del">' + act + '</div>' +
   '</div>';
@@ -1596,6 +1694,106 @@ async function markDelivered(id){
   } catch(e) {
     alert('Could not mark it delivered: ' + ((e && e.message) || e));
     btns.forEach(b => b.disabled = false);
+  }
+}
+
+/* ================= CANCEL AN ORDER =================
+
+   The customer stood the load down. Until now a load could only ever move
+   forwards, so one that was not happening had to be ticked delivered -
+   which is a lie that flows into every total - or left on the board.
+
+   One update to status='cancelled', the same write the rep app makes.
+   ops_admin_update_sales already permits it.
+
+   .select() IS NOT OPTIONAL. Row-level security refuses a write by
+   changing ZERO ROWS and reporting NO ERROR, so without it a refusal is
+   indistinguishable from success and this screen would claim an order was
+   cancelled while the database kept it. */
+async function cancelOrder(id){
+  const s = (SALES || []).find(x => String(x.id) === String(id));
+  if (!s) return;
+  const noNet = needsSignal('Cancelling an order');
+  if (noNet) { alert(noNet); return; }
+
+  // Read the booking BEFORE asking, so the question can name the truck
+  // that is about to come free.
+  const a = FLEETMAP.assign[String(id)];
+  const v = a ? byId(FLEETMAP.vehicles, a.vehicle_id) : null;
+  const rigName = a ? ((v && v.fleet_no) || 'The booked truck') : null;
+
+  let msg = 'Cancel this order?\n\n' +
+    (s.customer || '—') + '\n' +
+    (+s.litres || 0).toLocaleString() + ' L  ·  ' +
+    (delDay(s) || 'no delivery date') + '\n' +
+    'Logged by ' + (s.rep_name || 'unknown');
+  if (rigName) msg += '\n\n' + rigName + ' is booked for this load. ' +
+    'Cancelling frees it for another run.';
+  msg += '\n\nIt comes off the board and out of every total. It can be put ' +
+    'back from the Cancelled strip.';
+  if (!confirm(msg)) return;
+
+  document.querySelectorAll('.cancel-x').forEach(b => b.disabled = true);
+  try{
+    const { data, error } = await withTimeout(sb.from('sales')
+      .update({
+        status: 'cancelled',
+        cancelled_at: new Date().toISOString(),
+        cancelled_by: (cachedProfile() && cachedProfile().full_name) || 'Ops planner'
+      })
+      .eq('id', id)
+      .select('id'), 8000);
+    if (error) throw new Error(error.message || String(error));
+    if (!data || !data.length) throw new Error(
+      'The database would not allow it.\n\nThat almost always means this ' +
+      'account does not have permission to cancel an order. Nothing has ' +
+      'been changed — the order is exactly as it was.');
+
+    // Release the truck, but ONLY where one was booked: a delete matching
+    // no row is not a refusal, there was simply nothing to release, and
+    // treating the two alike would cry wolf on every unassigned load.
+    if (a) {
+      const r = await withTimeout(sb.from('delivery_assignment')
+        .delete().eq('sale_id', Number(id)).select('sale_id'), 8000);
+      if (r.error || !r.data || !r.data.length) {
+        alert('The order IS cancelled, but ' + rigName + ' could NOT be ' +
+              'released.\n\nTake it off the load by hand, or it will keep ' +
+              'showing as busy on a load nobody is doing.');
+      } else {
+        delete FLEETMAP.assign[String(id)];
+      }
+    }
+    await loadSales();
+  }catch(e){
+    alert('Order NOT cancelled.\n\n' + ((e && e.message) || e));
+  }finally{
+    document.querySelectorAll('.cancel-x').forEach(b => b.disabled = false);
+  }
+}
+
+// Back onto the board. Always to 'pending': cancel is only ever offered on
+// a load that has not been delivered, so that is the only state it can
+// have come from.
+async function uncancelOrder(id){
+  const s = (CANCELLED || []).find(x => String(x.id) === String(id));
+  if (!s) return;
+  const noNet = needsSignal('Putting an order back');
+  if (noNet) { alert(noNet); return; }
+  if (!confirm('Put this order back on the board?\n\n' +
+      (s.customer || '—') + '\n' + (+s.litres || 0).toLocaleString() + ' L\n\n' +
+      'It comes back as outstanding and will need a truck assigning again.')) return;
+  try{
+    const { data, error } = await withTimeout(sb.from('sales')
+      .update({ status: 'pending', cancelled_at: null, cancelled_by: null })
+      .eq('id', id)
+      .select('id'), 8000);
+    if (error) throw new Error(error.message || String(error));
+    if (!data || !data.length) throw new Error(
+      'The database would not allow it — this account may not have ' +
+      'permission. Nothing has changed.');
+    await loadSales();
+  }catch(e){
+    alert('Could not put it back.\n\n' + ((e && e.message) || e));
   }
 }
 
@@ -2333,7 +2531,7 @@ function renderChase(){
   const dd=s=>(s.delivery_date||'').split('T')[0];
   const schedPlace={};   // place(lower) -> {date, rep}
   const schedRoute={};   // route_key    -> {date, rep, place}
-  SALES.filter(s=>s.status!=='delivered' && dd(s) && dd(s)>=today).forEach(s=>{
+  SALES.filter(s=>s.status!=='delivered' && s.status!=='cancelled' && dd(s) && dd(s)>=today).forEach(s=>{
     const loc=(s.location||'').trim().toLowerCase();
     if(!loc) return;
     const when=dd(s), rep=s.rep_name||'';
@@ -2547,7 +2745,7 @@ function renderRoute(){
 
   // 1 — already going
   const going=SALES.filter(s=>{
-    if(s.status==='delivered') return false;
+    if(s.status==='delivered'||s.status==='cancelled') return false;
     const dd=(s.delivery_date||'').split('T')[0];
     if(!dd || dd<today) return false;
     return places.has((s.location||'').trim().toLowerCase());
