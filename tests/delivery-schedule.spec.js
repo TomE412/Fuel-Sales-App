@@ -128,14 +128,17 @@ test('the message always matches what the panel is showing', async ({ page }) =>
     const inMsg = msg.split(String.fromCharCode(10))
       .filter(l => l.indexOf('•') === 0)
       .map(l => l.slice(1).split('  —  ')[0].trim());
-    return { onScreen, inMsg, count: document.getElementById('week-count').textContent };
+    return { onScreen, inMsg,
+      count: document.getElementById('week-count').textContent,
+      // The litres have their own tile in the header now.
+      litres: document.getElementById('undel-litres').textContent };
   }, SALES);
   console.log(JSON.stringify(out, null, 1));
 
   // Same customers, same order. If these ever drift, somebody sends a
   // schedule that does not match the board they are looking at.
   expect(out.inMsg).toEqual(out.onScreen);
-  expect(out.count).toContain('144,000 L');
+  expect(out.litres).toBe('144,000 L');
 });
 
 test('an empty board says so rather than sending a blank message', async ({ page }) => {

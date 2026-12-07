@@ -48,7 +48,10 @@ test('the board is one list, soonest first, and nothing ages off it', async ({ p
       // The two old panels are gone, replaced by one.
       todayPanelGone: !document.getElementById('today-list'),
       order: rows.map(r => r.querySelector('.order-name').textContent.trim()),
+      // The switch carries the plain count; the litres moved to their own
+      // tile in the header when the delivered list became a tab.
       count: document.getElementById('week-count').textContent,
+      litres: document.getElementById('undel-litres').textContent,
       metas: rows.map(r => r.querySelector('.order-meta').textContent.trim()),
       // Fixed cells: the rig button, litres and Mark delivered all sit on
       // the row, which is what buys the density.
@@ -76,7 +79,8 @@ test('the board is one list, soonest first, and nothing ages off it', async ({ p
   expect(out.delivered.join(' ')).toContain('Ticked Off');
 
   // Six orders, 80,000 L — the figure the undelivered tile has to match.
-  expect(out.count).toBe('6 · 80,000 L');
+  expect(out.count).toBe('6');
+  expect(out.litres).toBe('80,000 L');
 
   // Lateness is in words as well as colour, because a long customer name
   // truncates and must never be able to hide it.

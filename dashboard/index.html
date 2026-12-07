@@ -41,7 +41,10 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--f
 @media(min-width:768px){
   body{overflow:hidden;}
   .wrap{display:flex;flex-direction:column;height:100vh;}
-  .main{display:grid;grid-template-columns:2fr 1fr;gap:10px;padding:10px;flex:1;overflow:hidden;min-height:0;}
+  /* The right column was 2fr 1fr - 630px on a 1080p wall for four rep names
+     and a customer list, while the orders had to truncate. Fixed at 340px it
+     gives the orders 290px back, and the panels in it are sized to match. */
+  .main{display:grid;grid-template-columns:1fr 340px;gap:10px;padding:10px;flex:1;overflow:hidden;min-height:0;}
   .col-left{display:flex;flex-direction:column;gap:10px;overflow:hidden;min-height:0;}
   .col-right{display:flex;flex-direction:column;gap:10px;overflow:hidden;min-height:0;}
   .panel.scroll{flex:1;overflow:hidden;min-height:0;}
@@ -74,6 +77,29 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--f
      give them enough room to be useful. */
   .panel.scroll{max-height:60vh;}
   .panel.scroll .panel-body{overflow-y:auto;max-height:52vh;}
+
+  /* The ripe list became a .panel.scroll so it can take the leftover
+     height on the wall. On a phone that would turn it into a 52vh box with
+     its own scrollbar inside a page that already scrolls - two scrollbars
+     fighting over one thumb. Here it just flows. */
+  .col-right .panel.scroll{max-height:none!important;}
+  .col-right .panel.scroll .panel-body{max-height:none!important;overflow:visible!important;}
+
+  /* The right-hand panels are compressed for the WALL, where the column is
+     340px tall-and-thin. On a phone the page scrolls and the squeeze buys
+     nothing, so the rows go back to a comfortable size. */
+  .rep-row{height:auto!important;padding:7px 12px!important;}
+  .rep-av{width:26px!important;height:26px!important;font-size:9px!important;}
+  .rep-nm{font-size:13px!important;}
+  .rep-bar-bg{width:60px!important;}
+  .ripe-row{height:auto!important;padding:8px 12px!important;}
+  .meter{width:62px!important;height:20px!important;}
+  .meter span{font-size:11px!important;}
+  .ripe-nm{font-size:13px!important;}
+  .chart-wrap{height:120px!important;}
+  /* Three things in one header is tight on a phone - let them wrap. */
+  .undel{padding:5px 11px!important;}
+  .undel-fig{font-size:17px!important;}
 
   /* Roomier tap targets — this is Munya marking deliveries with a thumb. */
   .deliver-btn{padding:10px 14px!important;font-size:14px!important;}
@@ -151,10 +177,6 @@ font-family:var(--font);font-size:13px;outline:none;box-sizing:border-box;color:
 margin:2px 0 12px;cursor:pointer;color:var(--text);}
 .hirechk input{margin:1px 0 0;flex:0 0 auto;width:15px;height:15px;}
 .rignote{font-size:12px;color:var(--green);font-weight:700;margin-bottom:6px;}
-.sched-btn{padding:4px 10px;border:1px solid var(--red);background:#fff;color:var(--red);
-border-radius:99px;font-family:var(--font);font-size:10px;font-weight:700;cursor:pointer;
-white-space:nowrap;text-transform:uppercase;letter-spacing:.05em;}
-.sched-btn:hover{background:var(--red-light);}
 .schedm{position:fixed;inset:0;background:rgba(26,26,24,.45);display:none;
 align-items:center;justify-content:center;z-index:900;padding:18px;}
 .schedm.on{display:flex;}
@@ -255,18 +277,85 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 /* Red, not near-black: on a wall the old one read as just another pill. */
 .p-new{background:var(--red);color:#fff;font-variant-numeric:tabular-nums;}
 
-.chart-wrap{display:flex;align-items:flex-end;gap:3px;padding:10px 12px 0;height:120px;}
+/* 88px instead of 120, and at 340px wide the per-bar figures do not fit, so
+   the month letters carry it. The colour key underneath is gone too: the
+   current month is the only red bar and the panel heading now says so. */
+.chart-wrap{display:flex;align-items:flex-end;gap:3px;padding:9px 12px 7px;height:88px;}
 .bar-col{display:flex;flex-direction:column;align-items:center;flex:1;gap:2px;}
-.bar-val{font-size:8px;font-weight:700;text-align:center;height:11px;}
 .bar-body{width:100%;border-radius:3px 3px 0 0;min-height:2px;}
 .bar-lbl{font-size:8px;font-weight:600;margin-top:2px;}
-.chart-legend{display:flex;gap:10px;font-size:9px;font-weight:600;padding:6px 12px 8px;border-top:1px solid var(--gray-light);}
 
-.rep-row{display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--gray-light);}
+/* ---- REP LEADERBOARD, one line a rep ----
+   Four names, so this panel is sized to its content and never grows: it is
+   what stops it being pushed off the bottom of the wall again. The second
+   line ("14 sales") became the grey figure beside the bar. */
+.rep-row{display:flex;align-items:center;gap:7px;padding:3px 11px;height:27px;
+  border-bottom:1px solid var(--gray-light);}
 .rep-row:last-child{border-bottom:none;}
-.rep-av{width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;flex-shrink:0;}
-.rep-bar-bg{width:60px;background:var(--gray-light);border-radius:99px;height:5px;overflow:hidden;flex-shrink:0;}
+.rep-rk{width:13px;text-align:center;font-size:12px;font-weight:700;font-family:var(--mono);flex-shrink:0;}
+.rep-av{width:19px;height:19px;border-radius:50%;display:flex;align-items:center;
+  justify-content:center;font-size:8px;font-weight:700;flex-shrink:0;}
+.rep-nm{flex:1;min-width:0;font-size:11.5px;font-weight:700;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;}
+.rep-ct{font-size:9.5px;color:var(--gray-text);font-family:var(--mono);flex-shrink:0;}
+.rep-bar-bg{width:38px;background:var(--gray-light);border-radius:99px;height:5px;overflow:hidden;flex-shrink:0;}
 .rep-bar-fill{height:100%;border-radius:99px;background:var(--red);}
+/* Wide enough for "168.0k L" on one line - at 48px the L wrapped under it. */
+.rep-lt{width:58px;text-align:right;font-size:10.5px;font-weight:700;font-family:var(--mono);
+  flex-shrink:0;white-space:nowrap;}
+
+/* ---- RIPE TO RING, one line a customer, 29px ----
+   The percentage IS the meter: the figure sits on a bar that fills across the
+   80-130 band with a notch where 100 falls, so it reads from across the room
+   without anyone doing the sum. Green coming up, amber due, red late. */
+.ripe-row{display:flex;align-items:center;gap:8px;padding:3px 11px;height:29px;
+  border-bottom:1px solid var(--gray-light);}
+.ripe-row:last-child{border-bottom:none;}
+.meter{width:54px;flex-shrink:0;height:16px;border-radius:4px;background:var(--gray-light);
+  position:relative;overflow:hidden;}
+.meter i{position:absolute;top:0;bottom:0;left:0;border-radius:4px 0 0 4px;opacity:.28;}
+.meter u{position:absolute;top:0;bottom:0;left:40%;width:1.5px;background:var(--text);
+  opacity:.3;text-decoration:none;}
+.meter span{position:absolute;top:0;right:0;bottom:0;left:0;display:flex;align-items:center;
+  justify-content:center;font-size:10px;font-weight:800;font-family:var(--mono);}
+.ripe-nm{flex:1;min-width:0;font-size:11.5px;font-weight:700;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;}
+.ripe-dy{font-size:9.5px;color:var(--gray-text);font-family:var(--mono);flex-shrink:0;}
+.ripe-lt{width:54px;text-align:right;font-size:10.5px;font-weight:700;font-family:var(--mono);
+  flex-shrink:0;white-space:nowrap;}
+
+/* ---- UPCOMING / DELIVERED switch ----
+   The counts live in the switch, so the panel keeps no separate badge - it
+   would otherwise print the same number twice. */
+/* NOT .seg - the alert settings designer already owns that name further
+   down this stylesheet (flex:1, min-width:72px), and it won, which stretched
+   this switch across a third of the panel header. */
+.bswitch{display:inline-flex;border:1px solid var(--gray-border);border-radius:99px;
+  overflow:hidden;flex-shrink:0;}
+.bswitch button{background:#fff;border:none;padding:4px 12px;font-size:10px;font-weight:700;
+  font-family:var(--font);color:#8a8a86;cursor:pointer;text-transform:uppercase;
+  letter-spacing:.05em;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;}
+.bswitch button+button{border-left:1px solid var(--gray-border);}
+.bswitch .c{font-family:var(--mono);font-weight:500;letter-spacing:0;font-size:10px;
+  background:var(--gray-light);color:#6e6e6a;border-radius:99px;padding:0 6px;}
+.bswitch button.on{background:var(--red);color:#fff;}
+.bswitch button.on .c{background:rgba(255,255,255,.26);color:#fff;}
+.bswitch button.on.g{background:var(--green);}
+
+/* ---- UPCOMING LITRES + the WhatsApp button ----
+   The figure is added up from the very list below it, so the two can never
+   disagree - which is the whole reason for having it: one number to hold
+   against stock. */
+.undel{display:flex;align-items:center;gap:11px;background:var(--amber-light);
+  border:1px solid var(--amber);border-radius:9px;padding:6px 15px;}
+.undel-lbl{font-size:9px;font-weight:700;color:var(--amber);text-transform:uppercase;letter-spacing:0.08em;}
+.undel-sub{font-size:10px;color:#8a7a5a;margin-top:1px;}
+.undel-fig{font-size:22px;font-weight:800;font-family:var(--mono);color:var(--amber);
+  line-height:1.05;letter-spacing:-0.5px;white-space:nowrap;}
+.wabtn{display:inline-flex;align-items:center;gap:7px;background:#25D366;border:none;
+  color:#fff;border-radius:9px;padding:9px 15px;font-family:var(--font);font-size:11.5px;
+  font-weight:700;cursor:pointer;white-space:nowrap;box-shadow:0 1px 0 #128C7E;}
+.wabtn:hover{background:#128C7E;}
 
 .ticker{background:var(--red);height:28px;display:flex;align-items:center;overflow:hidden;flex-shrink:0;}
 .ticker-lbl{background:var(--red-dark);color:#fff;font-size:10px;font-weight:700;padding:0 12px;height:100%;display:flex;align-items:center;white-space:nowrap;text-transform:uppercase;letter-spacing:0.07em;flex-shrink:0;}
@@ -353,14 +442,32 @@ input[type=range].vol{width:100%;accent-color:var(--red);}
         <div style="font-size:12px;font-weight:700;color:var(--text);">Overview</div>
       </div>
     </div>
+    <!-- The board's own total, and the same list as one WhatsApp message.
+         Both belong to the list, so they sit together. -->
+    <div style="display:flex;align-items:center;gap:12px;">
+      <div class="undel" id="undel-tile">
+        <div>
+          <div class="undel-lbl">Upcoming litres</div>
+          <div class="undel-sub" id="undel-sub">&mdash;</div>
+        </div>
+        <div class="undel-fig" id="undel-litres">&mdash;</div>
+      </div>
+      <button class="wabtn" onclick="openDeliverySchedule()"
+              title="Turn everything still to deliver into one WhatsApp message">
+        <span style="font-size:14px;line-height:1;">&#128172;</span> Send list to WhatsApp</button>
+    </div>
+
     <div>
       <div class="clock" id="clock">00:00:00</div>
       <div class="date-txt" id="date-display"></div>
     </div>
+    <!-- Two lines, not three. Three came to 72px inside a 64px header, so
+         this block hung out of the bottom of it and over the panel below.
+         Synced, the sound state and the gear all sit on one line now. -->
     <div style="text-align:right;">
       <div class="live-pill"><div class="live-dot"></div> Live</div>
-      <div style="font-size:10px;color:var(--gray-text);margin-top:3px;">Synced: <span id="last-sync">&mdash;</span></div>
-      <div style="display:flex;align-items:center;gap:7px;justify-content:flex-end;margin-top:5px;">
+      <div style="display:flex;align-items:center;gap:7px;justify-content:flex-end;margin-top:4px;">
+        <span style="font-size:10px;color:var(--gray-text);">Synced: <span id="last-sync">&mdash;</span></span>
         <span class="sndpill" id="snd-warn">&#128266; Tap once for sound</span>
         <button class="gearbtn" onclick="openSettings()" title="Alert settings">&#9881;</button>
       </div>
@@ -369,50 +476,63 @@ input[type=range].vol{width:100%;accent-color:var(--red);}
 
   <div class="main">
     <div class="col-left">
-      <div class="panel scroll" style="flex:2;min-height:0;">
+      <!-- ONE panel, two lists. The delivered list used to have a panel of
+           its own under this one, taking a third of the column plus its own
+           header and the gap between them. Behind a switch it costs nothing
+           until somebody asks for it, and the upcoming list gets the whole
+           height - 11 orders on a 1080p wall instead of 7.
+
+           Both lists keep their own id and their own element, so renderAll()
+           still writes to each exactly as it did; only which one is on show
+           changes. -->
+      <div class="panel scroll" style="flex:1;min-height:0;">
         <div class="ph">
-          <div class="ph-title" style="color:var(--red);">🚛 Deliveries — soonest first</div>
-          <div style="display:flex;align-items:center;gap:8px;">
-            <button class="sched-btn" onclick="openDeliverySchedule()">&#128203; Delivery schedule</button>
-            <span class="ph-count" id="week-count" style="background:var(--red-light);color:var(--red-dark);">0</span>
+          <div class="ph-title" id="board-title" style="color:var(--red);">🚛 Deliveries — soonest first</div>
+          <div class="bswitch">
+            <button class="on" id="tab-up" onclick="showBoard('up')">Upcoming <span class="c" id="week-count">0</span></button>
+            <button class="g" id="tab-done" onclick="showBoard('done')">Delivered <span class="c" id="delivered-count">0</span></button>
           </div>
         </div>
         <div class="panel-body" id="week-list"><div class="empty-msg">Nothing outstanding</div></div>
-      </div>
-      <div class="panel scroll" style="flex:1;min-height:0;">
-        <div class="ph">
-          <div class="ph-title" style="color:var(--green-dark);">✓ Delivered</div>
-          <span class="ph-count" id="delivered-count" style="background:var(--green-light);color:var(--green-dark);">0</span>
-        </div>
-        <div class="panel-body" id="delivered-list"><div class="empty-msg">No completed deliveries yet</div></div>
+        <div class="panel-body" id="delivered-list" style="display:none;"><div class="empty-msg">No completed deliveries yet</div></div>
       </div>
     </div>
     <div class="col-right">
-      <div class="panel" style="flex:1;">
+      <!-- THE ORDER OF THESE THREE IS THE POINT.
+
+           The chart used to be flex:1 - "take whatever height is spare" -
+           with the reorder list below it loading 12 customers at 57px each.
+           Nothing in this column can scroll, so on a busy day the list alone
+           wanted 727px of a 966px column and everything else was crushed or
+           cut off the bottom of the wall. That is why the leaderboard kept
+           disappearing.
+
+           Now the two that are a FIXED size sit at the top and are sized to
+           their content, and the one that varies sits underneath, takes what
+           is left and scrolls. Neither of the first two can ever be pushed
+           off the screen again. -->
+      <div class="panel" style="flex:0 0 auto;">
         <div class="ph">
-          <div class="ph-title" style="color:var(--blue);">📈 <span id="year-label">2026</span> — litres by month</div>
+          <div class="ph-title" style="color:var(--blue);">📈 <span id="year-label">2026</span> <span style="font-weight:400;font-size:10px;color:var(--gray-text);text-transform:none;letter-spacing:0;">litres a month · this month in red</span></div>
           <span id="year-total" style="font-size:10px;font-weight:700;color:var(--blue);"></span>
         </div>
         <div class="chart-wrap" id="year-chart"></div>
-        <div class="chart-legend">
-          <span style="color:var(--red);">■ This month</span>
-          <span style="color:var(--blue);">■ Past</span>
-          <span style="color:#D3D1C7;">■ Future</span>
-        </div>
-      </div>
-      <div class="panel">
-        <div class="ph">
-          <div class="ph-title" style="color:var(--green-dark);">🌱 Due to reorder soon <span style="font-weight:400;font-size:10px;color:var(--gray-text);">80–130%</span></div>
-          <span class="ph-count" id="due-count" style="background:var(--green-light);color:var(--green-dark);">0</span>
-        </div>
-        <div id="due-list"><div class="empty-msg">Loading…</div></div>
       </div>
 
-      <div class="panel">
+      <div class="panel" style="flex:0 0 auto;">
         <div class="ph">
-          <div class="ph-title" style="color:var(--amber);">🏆 Rep leaderboard — this month</div>
+          <div class="ph-title" style="color:var(--amber);">🏆 Leaderboard <span style="font-weight:400;font-size:10px;color:var(--gray-text);text-transform:none;letter-spacing:0;" id="rep-month">this month</span></div>
+          <span class="ph-count" id="rep-count" style="background:var(--amber-light);color:var(--amber);">0</span>
         </div>
         <div id="rep-list"><div class="empty-msg">No data yet</div></div>
+      </div>
+
+      <div class="panel scroll" style="flex:1;min-height:0;">
+        <div class="ph">
+          <div class="ph-title" style="color:var(--green-dark);">🌱 Ripe to ring <span style="font-weight:400;font-size:10px;color:var(--gray-text);text-transform:none;letter-spacing:0;">80–130%</span></div>
+          <span class="ph-count" id="due-count" style="background:var(--green-light);color:var(--green-dark);">0</span>
+        </div>
+        <div class="panel-body" id="due-list"><div class="empty-msg">Loading…</div></div>
       </div>
     </div>
   </div>
@@ -528,7 +648,10 @@ async function loadDueSoon() {
       .gte('ripeness_pct', 80)
       .lte('ripeness_pct', 130)
       .order('ripeness_pct', { ascending: false })
-      .limit(12);
+      // 40, not 12. At 29px a row the panel shows 21 on a 1080p wall, so a
+      // limit of 12 was hiding genuinely due customers behind a number
+      // rather than behind the edge of the screen. 40 rows is a few KB.
+      .limit(40);
     if (error) throw error;
     const rows = data || [];
     countEl.textContent = rows.length;
@@ -553,18 +676,26 @@ async function loadDueSoon() {
     //   115–130 just past it     red
     const col = (pct) => pct >= 115 ? 'var(--red)' : pct >= 100 ? 'var(--amber)' : 'var(--green-dark)';
 
-    el.innerHTML = rows.map(r => `
-      <div style="display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--gray-light);">
-        <div style="min-width:64px;text-align:center;">
-          <div style="font-size:11px;font-weight:800;color:${col(r.ripeness_pct)};">${r.ripeness_pct!=null?r.ripeness_pct+'%':'—'}</div>
-          <div style="font-size:9px;color:var(--gray-text);">${fmtWk(r.next_due_date)}</div>
-        </div>
-        <div style="flex:1;min-width:0;">
-          <div style="font-size:12px;font-weight:700;">${escHtml(r.customer)}</div>
-          <div style="font-size:10px;color:var(--gray-text);">every ${r.avg_cycle_days||'?'}d · last ${r.days_since_last||0}d ago</div>
-        </div>
-        <div style="font-size:11px;font-weight:700;font-family:var(--mono);color:${col(r.ripeness_pct)};">${r.avg_litres?Math.round(r.avg_litres).toLocaleString()+' L':'—'}</div>
-      </div>`).join('');
+    // Where this customer sits across the 80-130 band, as a fraction of the
+    // bar. Clamped, because a row can arrive at exactly 130.
+    const fill = (pct) => Math.max(0, Math.min(100, ((pct || 80) - 80) / 50 * 100));
+    const kL = (v) => !v ? '—'
+      : v >= 1000 ? (Math.round(v / 100) / 10) + 'k L'
+      : Math.round(v) + ' L';
+
+    el.innerHTML = rows.map(r => {
+      const c = col(r.ripeness_pct);
+      // 24d/21d is "days since their last order" over "their usual gap" -
+      // the two numbers the percentage is made of, so the figure can be
+      // checked at a glance. The predicted week moves to the hover, which
+      // is also where the full customer name goes when it truncates.
+      return `<div class="ripe-row" title="${escHtml(r.customer)} — due ${fmtWk(r.next_due_date)}, usually every ${r.avg_cycle_days||'?'} days, last order ${r.days_since_last||0} days ago">
+        <div class="meter"><i style="background:${c};width:${fill(r.ripeness_pct)}%;"></i><u></u><span style="color:${c};">${r.ripeness_pct!=null?r.ripeness_pct+'%':'—'}</span></div>
+        <div class="ripe-nm">${escHtml(r.customer)}</div>
+        <div class="ripe-dy">${r.days_since_last||0}d/${r.avg_cycle_days||'?'}d</div>
+        <div class="ripe-lt" style="color:${c};">${kL(r.avg_litres)}</div>
+      </div>`;
+    }).join('');
   } catch (e) {
     el.innerHTML = '<div class="empty-msg">Due-soon data unavailable</div>';
     countEl.textContent = '0';
@@ -1973,6 +2104,47 @@ function scheduleMessage(){
   return out.join(NL);
 }
 
+/* ============ UPCOMING / DELIVERED ============
+
+   Two lists in one panel. Nothing is re-rendered here - renderAll() keeps
+   both lists up to date whichever one is on show - so switching is instant
+   and a refresh landing while the delivered list is open does not yank it
+   away.
+
+   THE WALL PUTS ITSELF BACK. A screen nobody touches is fine, but somebody
+   tapping Delivered and walking away would leave the wall showing finished
+   work, possibly for the rest of the day. Two minutes after the last touch
+   it returns to Upcoming on its own. The 30-second data refresh deliberately
+   does NOT reset that timer: only a person touching the screen does, so you
+   can stand and read the delivered list for as long as you keep scrolling. */
+const BOARD_RESET_MS = 120000;
+let boardView = 'up';
+let boardResetAt = 0;
+
+function showBoard(which){
+  boardView = which === 'done' ? 'done' : 'up';
+  const up = boardView === 'up';
+  document.getElementById('week-list').style.display = up ? '' : 'none';
+  document.getElementById('delivered-list').style.display = up ? 'none' : '';
+  document.getElementById('tab-up').classList.toggle('on', up);
+  document.getElementById('tab-done').classList.toggle('on', !up);
+  const t = document.getElementById('board-title');
+  t.innerHTML = up ? '🚛 Deliveries — soonest first' : '✓ Delivered orders';
+  t.style.color = up ? 'var(--red)' : 'var(--green-dark)';
+  // Only being ON the delivered list starts the clock.
+  boardResetAt = up ? 0 : Date.now() + BOARD_RESET_MS;
+}
+
+// Any touch while the delivered list is up pushes the return back.
+['pointerdown','keydown','touchstart','wheel'].forEach(ev =>
+  document.addEventListener(ev, () => {
+    if (boardView === 'done') boardResetAt = Date.now() + BOARD_RESET_MS;
+  }, { passive: true }));
+
+setInterval(() => {
+  if (boardView === 'done' && boardResetAt && Date.now() >= boardResetAt) showBoard('up');
+}, 5000);
+
 function openDeliverySchedule(){
   const ta = document.getElementById('sched-text');
   const sub = document.getElementById('sched-sub');
@@ -1984,6 +2156,34 @@ function openDeliverySchedule(){
 
 function closeSchedule(){ document.getElementById('schedm').classList.remove('on'); }
 
+/* Hands the message straight to WhatsApp with the text already in it: on a
+   phone that opens the app, on the wall it opens WhatsApp Web. You still
+   pick who it goes to.
+
+   A wa.me link carries the message in the URL, and browsers stop honouring
+   those somewhere past a couple of thousand characters - long enough for
+   roughly 25 orders. Rather than open WhatsApp with a schedule silently cut
+   in half, it says so and leaves Copy to do the job, which has no limit. */
+const WA_MAX = 1800;
+function openInWhatsApp(){
+  const ta = document.getElementById('sched-text');
+  const btn = document.getElementById('sched-wa');
+  if (!ta) return;
+  const text = ta.value || '';
+  if (text.length > WA_MAX) {
+    alert('This schedule is too long to hand straight to WhatsApp - ' +
+          text.length.toLocaleString() + ' characters, and the limit is about ' +
+          WA_MAX.toLocaleString() + '.' + String.fromCharCode(10,10) +
+          'Press Copy instead and paste it into the chat. Nothing is lost that way.');
+    return;
+  }
+  try {
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+  } catch (e) {
+    if (btn) btn.textContent = 'Could not open WhatsApp — press Copy';
+  }
+}
+
 async function copySchedule(){
   const ta = document.getElementById('sched-text');
   const btn = document.getElementById('sched-copy');
@@ -1991,7 +2191,7 @@ async function copySchedule(){
   const done = ok => {
     if (!btn) return;
     btn.textContent = ok ? '\u2713 Copied' : 'Press Ctrl+C to copy';
-    setTimeout(() => { btn.innerHTML = '&#128203; Copy for WhatsApp'; }, 2400);
+    setTimeout(() => { btn.innerHTML = '&#128203; Copy'; }, 2400);
   };
   try {
     await navigator.clipboard.writeText(ta.value);
@@ -2323,9 +2523,24 @@ function renderAll() {
   }).sort((a, b) => String(b.cancelled_at).localeCompare(String(a.cancelled_at)));
 
   BOARD = upcomingSales;
-  document.getElementById('week-count').textContent = upcomingSales.length + ' · ' +
-    upcomingSales.reduce((t,x) => t + (x.litres||0), 0).toLocaleString() + ' L';
+  // The counts now ride inside the Upcoming / Delivered switch, so they are
+  // plain numbers - the litres have their own tile in the header.
+  document.getElementById('week-count').textContent = upcomingSales.length;
   document.getElementById('delivered-count').textContent = deliveredSales.length;
+
+  /* UPCOMING LITRES - the board's own total and nothing else.
+     Added up from the very list rendered below it, so the figure and the
+     panel can never disagree. That is the whole reason it is there:
+     something to hold against stock. Late orders count; they are still
+     fuel that has to be found. */
+  const upcomingLitres = upcomingSales.reduce((t, x) => t + (x.litres || 0), 0);
+  document.getElementById('undel-litres').textContent =
+    upcomingLitres.toLocaleString() + ' L';
+  document.getElementById('undel-sub').textContent =
+    upcomingSales.length + (upcomingSales.length === 1 ? ' order' : ' orders') + ' outstanding';
+  document.getElementById('undel-tile').title =
+    'Every order on the board that has not been marked delivered.' +
+    String.fromCharCode(10) + 'Matches the Upcoming list exactly.';
 
   const weekEl = document.getElementById('week-list');
   if (upcomingSales.length) {
@@ -2436,13 +2651,15 @@ function renderAll() {
   document.getElementById('year-total').textContent = totalY>=1000?(totalY/1000).toFixed(0)+'k L':totalY+' L';
   const maxM = Math.max(...monthly,1);
   document.getElementById('year-chart').innerHTML = MN.map((m,i) => {
-    const h = Math.max(Math.round((monthly[i]/maxM)*105),monthly[i]>0?4:2);
+    const h = Math.max(Math.round((monthly[i]/maxM)*58),monthly[i]>0?3:2);
     const col = i===curM?'var(--red)':i<curM&&monthly[i]>0?'var(--blue)':'#D3D1C7';
-    const val = monthly[i]>=1000?(monthly[i]/1000).toFixed(0)+'k':'';
-    return `<div class="bar-col">
-      <div class="bar-val" style="color:${col}">${val}</div>
+    // At 340px wide a bar is 23px: a figure on top of it would not fit, and
+    // three-letter month names collide. The total for the year is in the
+    // heading, and the exact month is on the hover.
+    const val = monthly[i]>=1000?(monthly[i]/1000).toFixed(0)+'k L':(monthly[i].toLocaleString()+' L');
+    return `<div class="bar-col" title="${m} — ${val}">
       <div class="bar-body" style="height:${h}px;background:${col};"></div>
-      <div class="bar-lbl" style="color:${i===curM?'var(--red)':'var(--gray-text)'};font-weight:${i===curM?'700':'600'}">${m}</div>
+      <div class="bar-lbl" style="color:${i===curM?'var(--red)':'var(--gray-text)'};font-weight:${i===curM?'700':'600'}">${m[0]}</div>
     </div>`;
   }).join('');
 
@@ -2465,20 +2682,22 @@ function renderAll() {
       const av = AV_COLORS[i%AV_COLORS.length];
       const pct = Math.round((d.litres/maxL)*100);
       const lbl = d.litres>=1000?(d.litres/1000).toFixed(1)+'k':d.litres;
-      return `<div class="rep-row">
-        <span style="font-size:14px;font-weight:700;color:${RANK_COLS[i]||'var(--gray-text)'};width:18px;text-align:center;">${i+1}</span>
+      // The sale count loses its own line and becomes the grey figure before
+      // the bar; the full wording stays on the hover.
+      return `<div class="rep-row" title="${escHtml(name)} — ${d.count} sale${d.count!==1?'s':''} this month">
+        <span class="rep-rk" style="color:${RANK_COLS[i]||'var(--gray-text)'};">${i+1}</span>
         <div class="rep-av" style="background:${av[0]};color:${av[1]};">${ini}</div>
-        <div style="flex:1;min-width:0;">
-          <div style="font-size:12px;font-weight:700;">${name}</div>
-          <div style="font-size:10px;color:var(--gray-text);">${d.count} sale${d.count!==1?'s':''}</div>
-        </div>
+        <div class="rep-nm">${escHtml(name)}</div>
+        <div class="rep-ct">${d.count}</div>
         <div class="rep-bar-bg"><div class="rep-bar-fill" style="width:${pct}%;"></div></div>
-        <div style="font-size:11px;font-weight:700;font-family:var(--mono);min-width:46px;text-align:right;">${lbl} L</div>
+        <div class="rep-lt">${lbl} L</div>
       </div>`;
     }).join('');
   } else {
     repEl.innerHTML = '<div class="empty-msg">No sales this month yet</div>';
   }
+  document.getElementById('rep-count').textContent = reps.length;
+  document.getElementById('rep-month').textContent = MN[curM];
 
   // DUE TO REORDER SOON — handled by its own fetch (loadDueSoon), runs on the
   // same 30s cycle. Kept separate because it reads the retention view, not sales.
@@ -2739,11 +2958,12 @@ if ('serviceWorker' in navigator) {
 </div>
 <div class="schedm" id="schedm" onclick="if(event.target===this)closeSchedule()">
   <div class="schedbox">
-    <h2>&#128203; Delivery schedule</h2>
+    <h2>&#128172; Delivery schedule for WhatsApp</h2>
     <div class="sub" id="sched-sub">&mdash;</div>
     <textarea class="schedta" id="sched-text" readonly></textarea>
     <div class="rigrow">
-      <button class="pri" id="sched-copy" onclick="copySchedule()">&#128203; Copy for WhatsApp</button>
+      <button class="wha" id="sched-wa" onclick="openInWhatsApp()">&#128172; Open WhatsApp</button>
+      <button class="pri" id="sched-copy" onclick="copySchedule()">&#128203; Copy</button>
       <button class="sec" onclick="closeSchedule()">Close</button>
     </div>
   </div>
