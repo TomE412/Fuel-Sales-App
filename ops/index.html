@@ -320,6 +320,17 @@ td{padding:7px 10px;border-bottom:1px solid #f5f5f3;font-size:12px;}
 .pop-btn{width:100%;margin-top:8px;padding:6px;background:var(--green);color:#fff;border:none;border-radius:6px;font-family:var(--font);font-size:11px;font-weight:700;cursor:pointer;}
 .pop-btn:hover{background:var(--green-dark);}
 .pop-btn.rm{background:var(--red);}
+/* Compact enough to sit beside one order inside the popup, instead of
+   taking a line of its own like the pin's button does. */
+.pop-btn.sm{width:auto;margin-top:0;padding:4px 8px;font-size:10px;flex-shrink:0;}
+.pop-btn.ghost{background:#fff;border:1.5px solid var(--purple);color:var(--purple);}
+.pop-btn.ghost:hover{background:var(--purple-light);}
+.ordrow{display:flex;gap:7px;align-items:flex-start;padding:7px 0;border-bottom:1px solid #f2f2f0;}
+.ordrow:last-child{border-bottom:none;}
+/* Says where the stop will land before it is pressed. */
+.ordtag{display:inline-block;font-size:8.5px;font-weight:700;padding:1px 5px;
+  border-radius:99px;background:var(--blue-light);color:var(--blue-dark);margin-left:4px;vertical-align:1px;}
+.ordtag.town{background:var(--amber-light);color:var(--amber);}
 /* ---- the Loads board. Ported from the Overview, in ops's own tokens. ---- */
 .order-row{display:flex;align-items:center;gap:9px;padding:7px 12px;border-bottom:1px solid #F4F4F2;}
 .order-row:last-child{border-bottom:none;}
@@ -632,7 +643,7 @@ margin:2px 0 12px;cursor:pointer;color:var(--text);}
         </div>
         <div class="runsec">
           <h3>3 · Stops <span style="float:right;font-family:var(--mono);color:var(--muted);" id="stop-n">0</span></h3>
-          <div id="stops"><div class="empty" style="padding:14px;">Click a pin → <b>Add to run</b></div></div>
+          <div id="stops"><div class="empty" style="padding:14px;">Click a pin or an order → <b>Add to run</b></div></div>
         </div>
         <div class="runsec" style="border-bottom:none;">
           <h3>4 · What it costs <span class="rbadge rb-line" id="r-badge">straight line</span></h3>
@@ -1078,6 +1089,10 @@ let routeDir = 'out';
 function flipRoute(){ routeDir = (routeDir === 'out' ? 'in' : 'out'); renderRoute(); }
 let map=null, pinLayer=null, dragLayer=null, prospectLayer=null, markers={}, mapReady=false;
 let fleetLayer=null, orderLayer=null, armedUnit=null;
+// Kept so an open order popup can be redrawn in place when the run changes.
+// Without this, pressing Add would have to redraw the whole layer, which
+// shuts the popup you are working in.
+let orderMarkers={};
 let FLEETMAP={ vehicles:[], pumps:[], trailers:[], drivers:[], contractors:[], pos:{}, assign:{} };
 let RUN=[], truckKey=null, dragMode=false, addMode=false, pendingLatLng=null, runLine=null;
 
@@ -2967,28 +2982,46 @@ function orderGroups(){
 function orderPopupHTML(g){
   const rows=g.rows.slice().sort((a,b)=>
     String(a.delivery_date||'9999').localeCompare(String(b.delivery_date||'9999')));
+  const left=rows.filter(s=>!saleInRun(s)).length;
+  const encPlace=encodeURIComponent(g.place).replace(/'/g,'%27');
   return '<b>'+esc(g.place)+'</b><br>'+
     '<span style="color:var(--muted);font-size:11px;">'+g.rows.length+' order'+
       (g.rows.length===1?'':'s')+' \u00b7 '+Math.round(g.litres).toLocaleString()+
       ' L still to go</span>'+
     '<div style="margin:7px 0 0;padding-top:6px;border-top:1px solid #eee;font-size:11px;'+
-      'line-height:1.55;max-height:210px;overflow-y:auto;">'+
+      'line-height:1.55;max-height:240px;overflow-y:auto;">'+
     rows.map(s=>{
       const a=FLEETMAP.assign[String(s.id)];
       const v=(a&&a.vehicle_id)?(FLEETMAP.vehicles||[]).find(x=>String(x.id)===String(a.vehicle_id)):null;
-      return '<div style="margin-bottom:7px;">'+
-        '<b>'+esc(s.customer||'\u2014')+'</b><br>'+
-        (+s.litres||0).toLocaleString()+' L '+esc(s.fuel_type||'')+'<br>'+
-        '<span style="color:var(--muted);">'+fmDay(s.delivery_date)+' \u00b7 '+
-          (v?esc(v.fleet_no)+' booked':'<b style="color:var(--amber);">no truck yet</b>')+
-        '</span></div>';
-    }).join('')+'</div>';
+      // Says WHERE the stop will land before you press it: on the customer's
+      // own pin, or at the middle of the town.
+      const site=siteForSale(s);
+      const tag='<span class="ordtag'+(site?'':' town')+'">'+(site?'pin':'town')+'</span>';
+      return '<div class="ordrow">'+
+        '<div style="flex:1;min-width:0;">'+
+          '<b>'+esc(s.customer||'\u2014')+'</b>'+tag+'<br>'+
+          (+s.litres||0).toLocaleString()+' L '+esc(s.fuel_type||'')+'<br>'+
+          '<span style="color:var(--muted);">'+fmDay(s.delivery_date)+' \u00b7 '+
+            (v?esc(v.fleet_no)+' booked':'<b style="color:var(--amber);">no truck yet</b>')+
+          '</span>'+
+        '</div>'+
+        (saleInRun(s)
+          ? '<button class="pop-btn rm sm" onclick="removeStop(\''+saleStopKey(s)+'\')">\u2212 Remove</button>'
+          : '<button class="pop-btn sm" onclick="addOrderStop('+s.id+')">+ Add to run</button>')+
+      '</div>';
+    }).join('')+'</div>'+
+    (rows.length>1
+      ? (left
+          ? '<button class="pop-btn ghost" onclick="addOrderGroup(\''+encPlace+'\')">+ Add all '+left+' to the run</button>'
+          : '<button class="pop-btn rm" onclick="removeOrderGroup(\''+encPlace+'\')">\u2212 Take all '+rows.length+' out of the run</button>')
+      : '');
 }
 
 function drawOrders(){
   if(!mapReady) return;
   if(!orderLayer) orderLayer=L.layerGroup().addTo(map);
   orderLayer.clearLayers();
+  orderMarkers={};
   if(!LAYERS.orders) return;
   orderGroups().groups.forEach(g=>{
     const label='<b>'+g.rows.length+'</b> \u00b7 '+Math.round(g.litres/1000)+'k L';
@@ -3002,8 +3035,10 @@ function drawOrders(){
           'white-space:nowrap;box-shadow:0 2px 5px rgba(0,0,0,.22);">'+label+'</div>'+
         '<div style="width:2px;height:7px;background:var(--text);margin:0 auto;"></div>'+
       '</div>'});
-    L.marker([g.lat,g.lng],{icon,zIndexOffset:400}).addTo(orderLayer)
+    const m=L.marker([g.lat,g.lng],{icon,zIndexOffset:400}).addTo(orderLayer)
       .bindPopup(orderPopupHTML(g));
+    m._grp=g;
+    orderMarkers[g.place]=m;
   });
 }
 
@@ -3349,7 +3384,9 @@ function prospectPopupHTML(p){
 }
 
 function popupHTML(b){
-  const inRun=RUN.some(s=>s.site_id===b.site_id);
+  // The stop sitting on this pin, whichever way it got there - the pin
+  // itself, or an order whose customer matched it.
+  const st=RUN.find(s=>s.site_id===b.site_id);
   const lbl=STATUS_LBL[b.board_status]||'—';
   const col=STATUS_COL[b.board_status]||'#9a9a97';
   const routes=[...new Set(BOARD.filter(x=>x.site_id===b.site_id).map(x=>x.route_name))].join(', ');
@@ -3363,8 +3400,8 @@ function popupHTML(b){
       (b.avg_litres?'Typical: <b>'+Math.round(b.avg_litres).toLocaleString()+' L</b>':'No order history')+
       (b.lost_count>0?'<br><span style="color:#A32D2D;font-size:10px;">'+b.lost_count+' sale'+(b.lost_count===1?'':'s')+' lost</span>':'')+
     '</div>'+
-    (inRun
-      ? '<button class="pop-btn rm" onclick="removeStop('+b.site_id+')">− Remove from run</button>'
+    (st
+      ? '<button class="pop-btn rm" onclick="removeStop(\''+st.key+'\')">− Remove from run</button>'
       : '<button class="pop-btn" onclick="addStop('+b.site_id+')">+ Add to run</button>')+
     (b.order_count>0
       ? '<button class="pop-btn" style="background:#fff;border:1.5px solid #D4180A;color:#D4180A;margin-top:5px;" onclick="openLost(\''+esc(b.name).replace(/'/g,"\\'")+'\')">Lost sale</button>'
@@ -3500,25 +3537,108 @@ function pickTruck(k){
   [...document.querySelectorAll('.tk')].forEach(x=>x.classList.toggle('active',x.dataset.t===k));
   renderRun();
 }
+/* ============ AN ORDER AS A STOP ============
+
+   The run builder has always keyed a stop on site_id, because a stop used to
+   be a customer PIN and nothing else. An order is not a pin: it is a town,
+   a customer name a rep typed, and a real number of litres.
+
+   Why it matters. For a pin to exist at all, the customer needs a site
+   record WITH coordinates, on a route, matching the map's route dropdown,
+   with its status layer ticked. A sale for a customer with none of that
+   draws an order badge and NO pin anywhere - so there was nothing to click,
+   however long you hunted. And a pin only carries that customer's AVERAGE
+   litres, where the order carries what is actually going on the truck.
+
+   So every stop now carries its own `key`: 's'+site_id for one picked off a
+   pin, 'o'+sale_id for one picked off an order. site_id rides alongside it
+   where there is one, so the pin still shows itself as "in run" and still
+   moves with a dragged pin. */
+function normName(v){
+  return String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
+}
+// The site this order's customer sits on, if the map knows one with a
+// position. Loose matching on purpose: reps type names, they do not pick
+// them from a list.
+function siteForSale(s){
+  const n=normName(s&&s.customer);
+  if(!n) return null;
+  return (BOARD||[]).find(b=>b.lat!=null&&b.lng!=null&&normName(b.name)===n)||null;
+}
+// If this customer's pin is already in the run, the order IS in the run -
+// it is the same drop - so the button must say Remove rather than offer a
+// duplicate stop at the same place.
+function saleStopKey(s){
+  const site=siteForSale(s);
+  if(site){
+    const bySite=RUN.find(x=>x.site_id===site.site_id);
+    if(bySite) return bySite.key;
+  }
+  return 'o'+s.id;
+}
+function saleInRun(s){
+  const k=saleStopKey(s);
+  return RUN.some(x=>x.key===k);
+}
+function addOrderStop(sale_id){
+  const s=(SALES||[]).find(x=>String(x.id)===String(sale_id));
+  if(!s||saleInRun(s)) return;
+  const site=siteForSale(s);
+  const pc=placeFor(s.location);
+  // On its own pin where we have one, the middle of the town where we do
+  // not. A town-level distance is honest and still useful; no stop at all
+  // is not.
+  const lat=site?+site.lat:(pc?+pc.latitude:null);
+  const lng=site?+site.lng:(pc?+pc.longitude:null);
+  if(lat==null||lng==null||isNaN(lat)||isNaN(lng)) return;
+  RUN.push({key:'o'+s.id, sale_id:s.id, site_id:site?site.site_id:null,
+            name:s.customer||'(no name)', place:(pc?pc.place:(s.location||'')),
+            onPin:!!site, lat:lat, lng:lng, litres:+s.litres||0});
+  renderRun(); refreshPopups();
+}
+// %27 because encodeURIComponent leaves an apostrophe alone, and the place
+// travels inside a single-quoted onclick attribute.
+function groupFor(enc){
+  const place=decodeURIComponent(String(enc||''));
+  return orderGroups().groups.find(x=>x.place===place)||null;
+}
+function addOrderGroup(enc){
+  const g=groupFor(enc);
+  if(!g) return;
+  g.rows.forEach(s=>addOrderStop(s.id));
+}
+function removeOrderGroup(enc){
+  const g=groupFor(enc);
+  if(!g) return;
+  g.rows.forEach(s=>{ const k=saleStopKey(s); RUN=RUN.filter(x=>x.key!==k); });
+  renderRun(); refreshPopups();
+}
+
 function addStop(site_id){
   const b=BOARD.find(x=>x.site_id===site_id);
   if(!b) return;
   if(RUN.some(s=>s.site_id===site_id)) return;
-  RUN.push({site_id:b.site_id,name:b.name,place:b.place,lat:+b.lat,lng:+b.lng,
+  RUN.push({key:'s'+b.site_id, sale_id:null, site_id:b.site_id,
+            name:b.name, place:b.place, onPin:true, lat:+b.lat, lng:+b.lng,
             litres:b.avg_litres?Math.round(b.avg_litres):0});
   renderRun(); refreshPopups();
 }
-function removeStop(site_id){
-  RUN=RUN.filter(s=>s.site_id!==site_id);
+// Takes the stop's own key now, not a site id - an order stop may have no
+// site behind it at all.
+function removeStop(key){
+  RUN=RUN.filter(s=>s.key!==String(key));
   renderRun(); refreshPopups();
 }
-function setStopLitres(site_id,v){
-  const s=RUN.find(x=>x.site_id===site_id);
+function setStopLitres(key,v){
+  const s=RUN.find(x=>x.key===String(key));
   if(s){ s.litres=parseInt(v)||0; renderRun(); }
 }
 function clearRun(){ RUN=[]; renderRun(); refreshPopups(); }
 function refreshPopups(){
   Object.values(markers).forEach(m=>{ if(m._site && m.getPopup) { if(m.getPopup()) m.setPopupContent(popupHTML(m._site)); } });
+  // The order badges too, so the button you just pressed changes under
+  // your finger instead of going stale.
+  Object.values(orderMarkers).forEach(m=>{ if(m._grp && m.getPopup && m.getPopup()) m.setPopupContent(orderPopupHTML(m._grp)); });
 }
 
 /* ---- distance: straight-line fallback ---- */
@@ -3645,12 +3765,13 @@ function renderRun(){
   document.getElementById('stops').innerHTML=RUN.length
     ? RUN.map((s,i)=>'<div class="stop">'+
         '<span class="sn">'+(i+1)+'</span>'+
-        '<div class="si"><b>'+esc(s.name)+'</b><span>'+esc(s.place)+'</span></div>'+
-        '<input type="number" value="'+(s.litres||0)+'" onchange="setStopLitres('+s.site_id+',this.value)">'+
+        '<div class="si"><b>'+esc(s.name)+'</b><span>'+esc(s.place)+
+          (s.sale_id?(s.onPin?' · on its pin':' · town centre'):'')+'</span></div>'+
+        '<input type="number" value="'+(s.litres||0)+'" onchange="setStopLitres(\''+s.key+'\',this.value)">'+
         '<span style="font-size:9px;color:var(--muted);">L</span>'+
-        '<button class="x" onclick="removeStop('+s.site_id+')">✕</button>'+
+        '<button class="x" onclick="removeStop(\''+s.key+'\')">✕</button>'+
       '</div>').join('')
-    : '<div class="empty" style="padding:14px;">Click a pin → <b>Add to run</b></div>';
+    : '<div class="empty" style="padding:14px;">Click a pin or an order → <b>Add to run</b></div>';
 
   paintCost();
   requestRoute();
