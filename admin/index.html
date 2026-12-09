@@ -7169,6 +7169,14 @@ const LogisticsApp = (() => {
 
   let SALES=[], CHASE={due_now:[],overdue:[]}, RIPE=[], BOOK=[];
   let BOARD=[], ROUTES=[], PLACES=[], TRUCKS=[], SETTINGS={road_factor:1.3,ors_key:null}, CUSTNAMES=[];
+  // Where the road distances come from. OpenRouteService moved house:
+  // api.openrouteservice.org was deprecated on 28 Apr 2026 and began
+  // answering 410 GONE on 24 Nov 2026, which is why the trip quietly
+  // went back to straight lines. The browser cannot read a 410 from
+  // another origin, so all it could report was "Failed to fetch".
+  // The same key works on the new host. Kept as one constant so the
+  // next move is a single line, not a hunt through two files.
+  const ORS_URL='https://api.heigit.org/openrouteservice/v2/directions/driving-hgv/geojson';
   let PROSPECTS=[];
   let tab='due_now', pat='all', bkSort={k:'ripeness_pct',d:-1};
   let curRoute=null, page='today';
@@ -8683,11 +8691,21 @@ function drawFleet(){
     const coords=[[D.lng,D.lat],...RUN.map(s=>[s.lng,s.lat]),[D.lng,D.lat]];
     const radiuses=coords.map(()=>20000);
     try{
-      const res=await fetch('https://api.openrouteservice.org/v2/directions/driving-hgv/geojson',{
-        method:'POST',
-        headers:{'Authorization':SETTINGS.ors_key,'Content-Type':'application/json'},
-        body:JSON.stringify({coordinates:coords, radiuses, continue_straight:false})
-      });
+      let res;
+      try{
+        res=await fetch(ORS_URL,{
+          method:'POST',
+          headers:{'Authorization':SETTINGS.ors_key,'Content-Type':'application/json'},
+          body:JSON.stringify({coordinates:coords, radiuses, continue_straight:false})
+        });
+      }catch(netErr){
+        // No internet, a blocked request and a service that has changed
+        // address all reach here as the same bare "Failed to fetch" - the
+        // browser will not say which, and it refuses to let us read the
+        // reply from another origin. Naming what was called is the only
+        // honest clue this branch has to offer.
+        throw new Error('could not reach '+ORS_URL.split('/')[2]);
+      }
       if(!res.ok){
         let detail='';
         try{ const j=await res.json(); detail=j.error?.message||j.error||''; }catch(_){}
@@ -9398,7 +9416,7 @@ const SalesApp = (() => {
   let sb; // set by init()
 
   let allSales = [];
-  const APP_VERSION = 'v20 — 09 Dec 2026 (orders into the run)';
+  const APP_VERSION = 'v21 — 09 Dec 2026 (road routing back on)';
 
   let curFuel = 'Diesel';
   let curTerm = 'COD';
