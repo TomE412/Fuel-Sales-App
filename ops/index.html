@@ -386,6 +386,28 @@ padding:7px 12px;font-size:10.5px;font-weight:700;text-transform:uppercase;
 letter-spacing:.07em;color:var(--muted);}
 .order-name.struck{text-decoration:line-through;color:var(--muted);}
 .p-canc{background:#F4F4F2;color:#5a5a57;}
+
+/* ---- "this one just landed" ----
+   Worked out from created_at, NOT from what this screen has already seen.
+   A session-based NEW marker was tried on the TV board and was wrong: a
+   reload wiped it, so the orders that most needed attention lost their mark
+   exactly when somebody refreshed to look for them. Thirty minutes off
+   created_at says the same thing and survives a reload, a second screen and
+   a different person. */
+.p-new{background:var(--red);color:#fff;letter-spacing:.3px;}
+/* The dot carries the meaning for anyone who cannot pick the red out, and
+   the word NEW carries it for anyone who cannot see the dot. */
+.p-new::before{content:'\25CF';margin-right:4px;font-size:8px;line-height:1;}
+@media (prefers-reduced-motion: no-preference){
+  .p-new{animation:newpulse 2.4s ease-in-out 3;}
+}
+@keyframes newpulse{
+  0%,100%{box-shadow:0 0 0 0 rgba(212,24,10,0);}
+  50%    {box-shadow:0 0 0 3px rgba(212,24,10,.22);}
+}
+/* The Loads tab count goes solid red while any of them are new, so a glance
+   at the tab bar is enough from across the office. */
+.mtab .badge.has-new{background:var(--red);color:#fff;}
 .enroute-btn{width:100%;padding:6px 10px;margin-bottom:5px;background:#fff;color:var(--blue);
 border:1px solid var(--blue);border-radius:7px;font-family:var(--font);font-size:11.5px;
 font-weight:700;cursor:pointer;}
@@ -703,6 +725,20 @@ margin:2px 0 12px;cursor:pointer;color:var(--text);}
   <div class="page" id="p-set">
     <div class="scroll">
       <div class="sgrid">
+        <div class="panel">
+          <div class="ph"><h2 style="color:var(--red);">🔔 New-order alerts</h2></div>
+          <div style="padding:14px;" id="push-card">
+            <div id="push-state" style="font-size:12px;line-height:1.65;color:var(--text2);">Checking…</div>
+            <button class="btn" id="push-btn" style="margin-top:11px;display:none;"
+              onclick="pushButtonTapped()"></button>
+            <div id="push-extra" style="display:none;margin-top:8px;">
+              <button class="btn" id="push-test"
+                style="background:#fff;color:var(--blue);border:1px solid var(--blue);"
+                onclick="sendTestPush()">Send me a test</button>
+            </div>
+          </div>
+          <div class="note">Turn this on and your phone buzzes when a rep logs an order, even with the app shut. It's per device, not per login — turn it on wherever you want to be told. On an iPhone the app has to be on the Home Screen first.</div>
+        </div>
         <div class="panel">
           <div class="ph"><h2 style="color:var(--blue);">🚚 Truck costs</h2><span class="saved" id="sv-truck">Saved</span></div>
           <div style="padding:14px;" id="truck-set"><div class="empty">Loading…</div></div>
@@ -1238,6 +1274,19 @@ function start(p){
   }
 
   loadAll();
+
+  /* Notifications, after the board is already on screen.
+
+     Not awaited, and deliberately last: both of these touch the browser's
+     push machinery and the database, and neither is allowed to stand between
+     Munya and his loads. If this whole block fails the planner is exactly as
+     useful as it was yesterday. */
+  renderPushCard();
+  pushSelfHeal();
+  // Checked again on a timer, because a browser can retire a subscription at
+  // any time and the one feature that works while nobody is looking must not
+  // depend on somebody looking.
+  setInterval(pushSelfHeal, 120000);
 }
 
 /* ============ TABS ============ */
@@ -1339,7 +1388,12 @@ function daysAgoLocalISO(n){
 async function loadSales(){
   try{
     const {data,error}=await withTimeout(sb.from('sales')
-      .select('id,customer,customer_id,location,litres,fuel_type,sale_date,delivery_date,status,delivered_at,notes,rep_name')
+      // created_at is here for the NEW pill, and ONLY for that. It is when
+      // the order was typed, which is not sale_date (the day of the sale) and
+      // not delivery_date (the day it goes out) - an order logged late on
+      // Friday for Monday has three different dates on it and only this one
+      // answers "did this just land?".
+      .select('id,customer,customer_id,location,litres,fuel_type,sale_date,delivery_date,status,delivered_at,notes,rep_name,created_at')
       .gte('sale_date',daysAgoLocalISO(60))
       .neq('status','cancelled')
       .order('delivery_date',{ascending:true}), 10000);
@@ -1518,6 +1572,14 @@ function renderDeliveries(){
 
   const set = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
   set('bg-loads', due.length);
+
+  // The tab count turns solid red while any outstanding order is still new,
+  // so the tab bar alone says "something came in" without opening Loads.
+  // Re-evaluated on every render, and the board re-renders every 60 seconds,
+  // so it clears itself once the newest order is half an hour old.
+  const bg = document.getElementById('bg-loads');
+  if (bg) bg.classList.toggle('has-new', due.some(isNewOrder));
+
   set('loads-count', due.length + '  ·  ' +
     due.reduce((t, s) => t + (+s.litres || 0), 0).toLocaleString() + ' L');
   set('done-count', done.length);
@@ -1538,6 +1600,32 @@ function renderDeliveries(){
   if (del) del.innerHTML = (done.length
     ? done.map(s => loadRow(s, t0, true)).join('')
     : '<div class="empty">Nothing delivered in the last week.</div>') + cancRows;
+}
+
+/* Has this order only just landed?
+
+   Thirty minutes off created_at, matching the red rows on the TV board so
+   the two screens never disagree about what counts as new.
+
+   Deliberately NOT "since this screen last looked". That was tried on the TV
+   board and had to be taken out: it was held in the session, so a reload
+   wiped it and the orders that most needed attention lost their mark exactly
+   when somebody refreshed to look for them. A timestamp survives a reload,
+   a second screen, and a different person.
+
+   created_at is a timestamp WITH a zone on it, so comparing it as a number
+   is safe wherever the phone thinks it is - and comparing numbers is also
+   why this does not go anywhere near toISOString. */
+const NEW_FOR_MS = 30 * 60 * 1000;
+function isNewOrder(s){
+  if (!s || !s.created_at) return false;      // older rows predate the column
+  const t = new Date(s.created_at).getTime();
+  if (!isFinite(t)) return false;             // unparseable is not "new"
+  const age = Date.now() - t;
+  // A future created_at means a clock is wrong somewhere; treat it as new
+  // rather than as nothing, because an order nobody can see is the worse
+  // of the two failures.
+  return age < NEW_FOR_MS;
 }
 
 function loadRow(s, t0, isDone, isCancelled){
@@ -1606,6 +1694,9 @@ function loadRow(s, t0, isDone, isCancelled){
     '<div class="ord-mid">' +
       '<div class="order-name' + (isCancelled ? ' struck' : '') + '">' +
         esc(s.customer || '—') + fuelPill(s.fuel_type) +
+        // Not on a delivered or cancelled row: both are closed, so "new" has
+        // nothing left to ask of anybody.
+        (!isDone && !isCancelled && isNewOrder(s) ? '<span class="pill p-new">NEW</span>' : '') +
         (isCancelled ? '<span class="pill p-canc">&#10007; Cancelled</span>' : '') + '</div>' +
       '<div class="order-meta">' + esc(s.location || '—') +
         (s.rep_name ? '  ·  ' + esc(s.rep_name) : '') + urg + cancNote + '</div>' +
@@ -4121,7 +4212,7 @@ function flash(id){
    worker was serving the sales app in place of this one. Shown on the sign-in
    screen as well as in the bar, because that is where you are standing when
    you are trying to work out whether you have the new version. */
-const OPS_BUILD = 'Build v4 \u00b7 23 Nov 2026';
+const OPS_BUILD = 'Build v5 \u00b7 10 Dec 2026 (new-order alerts)';
 ['build', 'auth-build'].forEach(id => {
   const el = document.getElementById(id);
   if (el) el.textContent = OPS_BUILD;
@@ -4209,7 +4300,376 @@ setInterval(()=>{
 },60000);
 
 
-if('serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').catch(()=>{});}
+/* ============ NEW-ORDER NOTIFICATIONS ============
+
+   Munya and Molly work this board, and an order they do not see until the
+   next 60-second refresh is an hour of planning lost. This asks the phone's
+   permission, stores what the browser maker gives back, and from then on the
+   rep app can have their phone woken the moment an order is logged.
+
+   THE NEW PILL NEEDS NOTHING FROM ANY OF THIS. It is worked out from
+   created_at on the board, works offline, and keeps working if every line
+   below fails. This part is strictly an extra: the buzz on a shut phone.
+
+   The key below is the PUBLIC half of the signing pair, the same one the rep
+   app uses - a project has one pair, not one per app. It is meant to be
+   visible; it is how the phone recognises that a message is ours. The
+   private half lives only in Supabase's secret store and must never appear
+   in this file: GitHub Pages serves this repository publicly.
+
+   WHY 'ops' IS WRITTEN ON THE ROW. One phone can have both this app and the
+   rep app installed, and each gets its own subscription from the browser. The
+   app column is how the sender tells them apart, so new orders come here and
+   nobody's delivery updates do. See phase_g1_ops_order_alerts.sql. */
+
+const VAPID_PUBLIC_KEY = 'BJlwIpB2xU2G9UOwlYJXVM29SMPbE7itnadsEiyA66Y1e_NR0_FWIFM4gZxPwdtr_HO1wo1UP44-NXZ8V-jw75A';
+
+// This app's rows, so the sender knows these phones want orders coming in
+// rather than loads going out.
+const PUSH_APP = 'ops';
+
+// The browser wants the key as raw bytes, not as the text above.
+function vapidKeyBytes(b64){
+  const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+function pushSupported(){
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+
+// An iPhone will not do web notifications at all unless the app has been
+// added to the Home Screen first. Detecting that is the difference between
+// Munya thinking the feature is broken and Munya knowing what to do next.
+function pushIsIOS(){
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+         (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+function pushInstalled(){
+  return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+         navigator.standalone === true;
+}
+
+// Which device this is, so somebody with a phone and an office PC can tell
+// their two rows apart and "it works on one but not the other" is answerable.
+function pushDeviceLabel(){
+  const ua = navigator.userAgent;
+  const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad'
+           : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows'
+           : /Mac/.test(ua) ? 'Mac' : 'Device';
+  const br = /EdgA?\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera'
+           : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'browser';
+  return 'Ops · ' + os + ' · ' + br;
+}
+
+// The signed-in user, read from local storage rather than the network, so
+// this works with no signal like everything else on this screen.
+async function pushUser(){
+  try {
+    const { data } = await sb.auth.getSession();
+    return (data && data.session && data.session.user) || null;
+  } catch(e) { return null; }
+}
+
+function pushSay(msg, btnLabel, showExtra){
+  const st = document.getElementById('push-state');
+  const btn = document.getElementById('push-btn');
+  const extra = document.getElementById('push-extra');
+  if (st) st.innerHTML = msg;
+  if (btn) {
+    btn.style.display = btnLabel ? '' : 'none';
+    if (btnLabel) btn.textContent = btnLabel;
+    btn.disabled = false;
+  }
+  if (extra) extra.style.display = showExtra ? '' : 'none';
+}
+
+/* What the card says depends on five different situations, and saying the
+   wrong one is worse than saying nothing: somebody told "turn it on" by a
+   button that cannot work will tap it and conclude the app is broken. */
+async function renderPushCard(){
+  if (!document.getElementById('push-card')) return;
+
+  if (pushIsIOS() && !pushInstalled()) {
+    pushSay('On an iPhone, notifications only work once this app is on your ' +
+            'Home Screen.<br><br>Tap the <b>Share</b> button at the bottom of ' +
+            'Safari, choose <b>Add to Home Screen</b>, then open the planner ' +
+            'from there and come back to this page.', null, false);
+    return;
+  }
+  if (!pushSupported()) {
+    pushSay('This browser cannot do notifications. New orders still show on ' +
+            'the Loads tab with a red <b>NEW</b> mark for half an hour.', null, false);
+    return;
+  }
+  if (Notification.permission === 'denied') {
+    pushSay('Notifications are blocked for this app. To turn them back on, ' +
+            'open your browser’s settings for this site and allow ' +
+            'notifications — the app cannot ask you again itself.', null, false);
+    return;
+  }
+
+  let sub = null;
+  try {
+    // BOUNDED, and that matters more than it looks. serviceWorker.ready is a
+    // promise that never rejects - if no worker ever takes control it simply
+    // never settles, and this card would sit on "Checking..." for ever with
+    // no error anywhere to explain it. The same rule as every other wait in
+    // this app: a thing that hangs is worse than a thing that fails.
+    const reg = await withTimeout(navigator.serviceWorker.ready, 5000);
+    sub = await reg.pushManager.getSubscription();
+  } catch(e) {
+    pushSay('Could not check whether notifications are on. ' +
+            'New orders still show on the Loads tab with a red <b>NEW</b> mark.',
+            'Try again', false);
+    return;
+  }
+
+  if (sub && Notification.permission === 'granted') {
+    pushSay('<b style="color:var(--green-dark);">On for this device.</b>' +
+            '<br>You will be told as each order is logged.', 'Turn off', true);
+    const btn = document.getElementById('push-btn');
+    if (btn) {
+      btn.style.background = '#fff';
+      btn.style.color = 'var(--muted)';
+      btn.style.border = '1px solid var(--line)';
+      btn.onclick = disablePush;
+    }
+  } else {
+    pushSay('Off. New orders still appear on the Loads tab with a red ' +
+            '<b>NEW</b> mark either way.', 'Turn on notifications', false);
+    const btn = document.getElementById('push-btn');
+    if (btn) {
+      btn.style.background = 'var(--red)';
+      btn.style.color = '#fff';
+      btn.style.border = 'none';
+      btn.onclick = pushButtonTapped;
+    }
+  }
+}
+
+async function pushButtonTapped(){
+  const btn = document.getElementById('push-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Asking…'; }
+  try {
+    const user = await pushUser();
+    if (!user) throw new Error('you are not signed in on this device');
+
+    // Must be called straight off the tap. A browser refuses to ask on behalf
+    // of a page that was not just touched by the person.
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { await renderPushCard(); return; }
+
+    const reg = await withTimeout(navigator.serviceWorker.ready, 5000);
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: vapidKeyBytes(VAPID_PUBLIC_KEY),
+      });
+    }
+    const j = sub.toJSON();
+
+    // .select() on purpose: row-level security refuses a write by matching no
+    // rows and reporting no error, so an empty result is the only way to tell
+    // a refusal from a success. Without this Munya would be told it was on
+    // and then never hear anything.
+    const { data, error } = await sb.from('push_subscriptions').upsert({
+      user_id: user.id,
+      endpoint: j.endpoint,
+      p256dh: j.keys.p256dh,
+      auth: j.keys.auth,
+      device_label: pushDeviceLabel(),
+      app: PUSH_APP,
+      expired_at: null,
+      last_error: null,
+    }, { onConflict: 'endpoint' }).select('id');
+    if (error) throw error;
+    if (!data || !data.length) throw new Error('the database would not store it');
+    pushSetOptedOut(false);
+
+    await renderPushCard();
+  } catch(e) {
+    pushSay('Could not turn them on: ' + (e.message || e) +
+            '<br><br>The <b>NEW</b> mark on the Loads tab is unaffected.',
+            'Try again', false);
+  }
+}
+
+async function disablePush(){
+  if (!confirm('Stop this device being told about new orders?')) return;
+  pushSetOptedOut(true);
+  try {
+    const reg = await withTimeout(navigator.serviceWorker.ready, 5000);
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      // Remove our record FIRST. If it went the other way round and the
+      // delete failed, the sender would keep posting to a dead endpoint.
+      await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+      await sub.unsubscribe();
+    }
+  } catch(e) {
+    alert('Could not turn them off: ' + (e.message || e));
+  }
+  await renderPushCard();
+}
+
+/* ---- keeping them on ----
+
+   Once somebody has said yes, it stays yes. The browser is allowed to drop a
+   push subscription on its own - Chrome retires ones it decides are unused,
+   and anything that clears site data takes it too - and the card would just
+   report "Off" and wait to be noticed. That is no good for the one feature
+   whose whole job is to work while nobody is looking at it.
+
+   Putting it back needs NO tap. A tap is only ever required to ASK for
+   permission; once permission is granted, subscribing again is something the
+   page may do by itself.
+
+   The opt-out flag is what stops this fighting the user. Without it, turning
+   notifications off would simply turn them back on two minutes later. */
+let pushOptOutUser = '';
+function pushOptOutKey(){ return 'ops_push_off_' + (pushOptOutUser || 'x'); }
+function pushOptedOut(){
+  try { return localStorage.getItem(pushOptOutKey()) === '1'; } catch(e) { return false; }
+}
+function pushSetOptedOut(off){
+  try {
+    if (off) localStorage.setItem(pushOptOutKey(), '1');
+    else localStorage.removeItem(pushOptOutKey());
+  } catch(e) {}
+}
+
+// The endpoint already recorded. Stops the background check writing to the
+// database when nothing has changed.
+let pushLastSynced = '';
+
+async function pushSelfHeal(){
+  try {
+    if (!pushSupported()) return;
+    const user = await pushUser();
+    if (!user) return;
+    pushOptOutUser = user.id;
+    if (pushOptedOut()) return;
+    // 'default' means never asked, 'denied' means blocked - neither can be
+    // resolved without the person, so leave the card to explain it.
+    if (Notification.permission !== 'granted') return;
+    if (pushIsIOS() && !pushInstalled()) return;
+
+    const reg = await withTimeout(navigator.serviceWorker.ready, 5000);
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: vapidKeyBytes(VAPID_PUBLIC_KEY),
+      });
+    }
+    const j = sub.toJSON();
+    if (j.endpoint === pushLastSynced) return;
+
+    const { data, error } = await sb.from('push_subscriptions').upsert({
+      user_id: user.id,
+      endpoint: j.endpoint,
+      p256dh: j.keys.p256dh,
+      auth: j.keys.auth,
+      device_label: pushDeviceLabel(),
+      app: PUSH_APP,
+      expired_at: null,
+      last_error: null,
+    }, { onConflict: 'endpoint' }).select('id');
+    if (error) throw error;
+    if (!data || !data.length) throw new Error('the database would not store it');
+
+    pushLastSynced = j.endpoint;
+    renderPushCard();
+  } catch(e) {
+    // Silent on purpose. This runs in the background on a timer, and the
+    // card still tells the truth next time anybody looks at it.
+    console.log('push self-heal:', (e && e.message) || e);
+  }
+}
+
+// Proves the whole chain - device, keys, the function that does the sending -
+// before a real order depends on it.
+async function sendTestPush(){
+  const btn = document.getElementById('push-test');
+  if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+  try {
+    // app: 'ops' so this tests THIS device, not a rep-app subscription the
+    // same person might also have. A test that quietly proved the other app
+    // would be worse than no test at all.
+    const { data, error } = await sb.functions.invoke('notify-rep',
+      { body: { stage: 'test', app: PUSH_APP } });
+    if (error) throw error;
+    if (data && data.sent > 0) {
+      alert('Sent. It should arrive on this device within a few seconds.');
+    } else {
+      // The function answers with WHY, so say that rather than 'failed'.
+      alert('Nothing was sent.' + String.fromCharCode(10,10) +
+            ((data && (data.skipped || data.error)) ||
+             (data && data.details && data.details.length
+                ? JSON.stringify(data.details[0]) : 'No reason given.')));
+    }
+  } catch(e) {
+    // supabase-js throws the function's own reply away: e.message is only
+    // ever "Edge Function returned a non-2xx status code", which tells the
+    // user nothing and tells Tom less. notify-rep is careful to answer with
+    // the real reason, and that answer is sitting unread on e.context.
+    let status = '', detail = '';
+    try {
+      if (e && e.context) {
+        if (e.context.status) status = String(e.context.status);
+        if (typeof e.context.json === 'function') {
+          const b = await e.context.clone().json();
+          if (b) detail = [b.error, b.hint].filter(Boolean).join(String.fromCharCode(10,10));
+        }
+        if (!detail && typeof e.context.text === 'function') {
+          detail = (await e.context.clone().text() || '').slice(0, 300);
+        }
+      }
+    } catch(e2) { /* body already read, or not JSON - fall back below */ }
+    alert('Could not send a test.' + String.fromCharCode(10,10) +
+          (status ? 'Error ' + status + String.fromCharCode(10,10) : '') +
+          (detail || (e && e.message) || String(e)) + String.fromCharCode(10,10) +
+          'Show this screen to Tom.');
+  }
+  if (btn) { btn.disabled = false; btn.textContent = 'Send me a test'; }
+}
+
+
+/* The card draws itself, rather than waiting to be drawn by sign-in.
+
+   start() calls renderPushCard() too, and that is the normal path. This
+   second call is the safety net: the card ships with the word "Checking..."
+   in it, and if the only thing that could replace that text sat behind
+   sign-in, then any path that did not reach sign-in - a cached profile that
+   failed its check, an exception earlier in start() - would leave this panel
+   reading "Checking..." for ever with nothing to explain it. Calling it
+   unconditionally costs nothing: the panel is inside a hidden tab until
+   somebody is signed in anyway. */
+renderPushCard();
+
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('./sw.js').catch(()=>{});
+
+  // Tapping a notification when the planner is already open focuses this
+  // window rather than starting a second copy, and the worker then says so
+  // here. Jump to the board, because an order is what was tapped.
+  navigator.serviceWorker.addEventListener('message', e => {
+    if (e && e.data && e.data.type === 'open-loads') {
+      try {
+        go('loads');
+        // Straight to the live data: the whole point of the tap was that
+        // something changed, and a 60-second-old board is what it came to
+        // replace.
+        loadSales();
+      } catch(err) {}
+    }
+  });
+}
 </script>
 </body>
 </html>

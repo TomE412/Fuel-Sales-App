@@ -4,7 +4,7 @@
 // truthy, so the old `cached || net || match` never fell back),
 // caches each file individually, and includes the app's own icons.
 // ============================================================
-const CACHE = 'ops-planner-v15';
+const CACHE = 'ops-planner-v16';
 
 // THIS worker's own app, worked out from where the worker itself lives.
 //
@@ -132,5 +132,73 @@ self.addEventListener('fetch', e => {
       // "could not load" into a parse error three steps later.
       return new Response('', { status: 504, statusText: 'Offline' });
     }
+  })());
+});
+
+
+// ============================================================
+// NEW-ORDER NOTIFICATIONS
+// ============================================================
+// A push subscription belongs to ONE service worker registration, and this
+// worker is registered at /ops/, so a phone that signed up inside the ops
+// planner delivers its messages here and nowhere else. That is what keeps
+// new-order alerts out of the rep app and load alerts out of this one, even
+// on a phone with both installed.
+//
+// Everything below is an extra. The planner's own NEW pill is worked out
+// from created_at on the board and needs none of this, so if a push never
+// arrives the orders are still there to be found.
+
+self.addEventListener('push', event => {
+  let d = {};
+  try { d = event.data ? event.data.json() : {}; }
+  catch (e) {
+    // A message that is not our JSON still deserves to reach somebody,
+    // rather than being dropped because it was the wrong shape.
+    try { d = { body: event.data.text() }; } catch (e2) { d = {}; }
+  }
+
+  event.waitUntil(self.registration.showNotification(d.title || 'Skelsee Ops', {
+    body: d.body || 'A rep has logged a new order.',
+    icon: 'icon-192.png',
+    badge: 'icon-192.png',
+    // One tag per order, set by the sender, so each order stands on its own
+    // on the lock screen instead of replacing the one before it. If that
+    // becomes too much, the sender switches to a single shared tag and they
+    // start collapsing into one - nothing here has to change.
+    tag: d.tag || 'skelsee-order',
+    renotify: true,
+    // A new order is a thing to act on, so it stays put until it is dealt
+    // with rather than fading off the screen while Munya is driving.
+    requireInteraction: true,
+    data: { url: d.url || './', sale_id: d.sale_id || null, stage: d.stage || null },
+  }));
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+
+  // Where the sender said to go, falling back to this app rather than the
+  // site root - './' resolves against THIS worker's scope, so it is the
+  // planner, not whichever app happens to sit at the top of the repository.
+  const target = (event.notification.data && event.notification.data.url) || './';
+
+  event.waitUntil((async () => {
+    // A worker only ever sees clients inside its own scope, so every window
+    // found here is already the planner. Bringing one to the front beats
+    // opening a second copy, which on a phone looks like the app has lost
+    // its place and any half-finished run plan with it.
+    const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const c of open) {
+      if ('focus' in c) {
+        await c.focus();
+        // Tell the page a notification brought it here, so it can jump to
+        // the loads board. postMessage rather than a URL change: changing
+        // the URL would reload the app and throw away whatever was open.
+        try { c.postMessage({ type: 'open-loads' }); } catch (e) {}
+        return;
+      }
+    }
+    if (self.clients.openWindow) await self.clients.openWindow(target);
   })());
 });

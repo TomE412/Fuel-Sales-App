@@ -3,12 +3,15 @@
 Written for: Tom, doing this once, in order.
 
 This folder holds `index.ts` — a small program that runs **on Supabase**, not
-in any of the apps. Its only job is to send the actual buzz to a rep's phone.
+in any of the apps. Its only job is to send the actual buzz to a phone: to a
+**rep**, about their load, and to the **office**, about an order that has
+just come in.
 
-**Nothing below is needed for the bell inside the rep app.** That already
-works from the data itself. If you never do any of this, reps still see every
-update the next time they open the app. This is only for the buzz on a phone
-that is shut.
+**Nothing below is needed for the markers inside the apps.** The rep app's
+bell and the ops planner's red **NEW** pill are both worked out from the data
+itself. If you never do any of this, reps still see every update and the
+office still sees every order the next time they look. This is only for the
+buzz on a phone that is shut.
 
 ---
 
@@ -127,7 +130,9 @@ both.
 
 ## What happens afterwards
 
-Three things send a notification, all from the office end:
+Notifications travel in **two directions**, and the same function sends both.
+
+**Outward — the office tells a rep what happened to their load:**
 
 | The office does this | The rep's phone says |
 |---|---|
@@ -135,11 +140,39 @@ Three things send a notification, all from the office end:
 | Taps **En route** | **On its way** — same details |
 | Taps **Mark delivered** | **Delivered** — customer and litres |
 
-Nobody is ever notified about their own action, so marking your own sale
-delivered on the Sales screen sends nothing to you.
+**Inward — a rep logs an order and the office is told:**
 
-Three updates on one load replace each other on the lock screen rather than
-stacking up three deep.
+| A rep does this | Munya's and Molly's phones say |
+|---|---|
+| Records a sale | **New order** — customer and town, litres and fuel, who sold it, delivery day |
+
+Nobody is ever notified about their own action, so marking your own sale
+delivered sends nothing to you, and logging your own order does not buzz you.
+
+Three updates on one *load* replace each other on the lock screen rather than
+stacking up three deep. New *orders* are the opposite: each one is its own
+notification, which on a busy day is 20-odd of them. That was a deliberate
+choice (Tom, 10 Dec 2026). If it turns out to be too much, it is a one-line
+change — see the note beside `tag = "skelsee-order-"` in `index.ts`.
+
+---
+
+## Which phone hears which
+
+A phone can have both the rep app and the ops planner installed, and each one
+gets its own subscription from the browser. The `app` column on
+`push_subscriptions` is what keeps them apart:
+
+| `app` | Signed up in | Hears about |
+|---|---|---|
+| `sales` | the rep app | that person's own loads |
+| `ops` | the ops planner | every new order |
+| *(blank)* | the rep app, before Dec 2026 | treated as `sales` |
+
+So turning notifications on in the **ops planner** is what Munya and Molly
+do, and it is separate from anything they may have turned on in the rep app.
+`supabase/migrations/phase_g1_ops_order_alerts.sql` adds that column and must
+be run before the app files are pushed.
 
 ## If it stops working for somebody
 

@@ -838,7 +838,7 @@ let allSales = [];
 // Bump this on every release. It shows in the More tab, so when a rep
 // reports a problem you can ask what it says and know instantly whether
 // they are on the current build or a stale cached one.
-const APP_VERSION = 'v30 — 02 Dec 2026 (cancel visible to ops)';
+const APP_VERSION = 'v31 — 10 Dec 2026 (ops told about new orders)';
 
 let curFuel = 'Diesel';
 let curTerm = 'COD';
@@ -2134,6 +2134,10 @@ async function recordSale() {
 
   let savedOnline = false;
   let updateFailed = false;
+  // Set only when a BRAND NEW order reaches the database. Stays null for an
+  // edit, for a queued save, and for anything that failed - all three are
+  // things the ops planner must not be buzzed about.
+  let newOrderId = null;
 
   if (editingSaleId) {
     try {
@@ -2211,12 +2215,19 @@ async function recordSale() {
     }
   } else {
     try {
-      const { error } = await withTimeout(
-        sb.from('sales').insert(salePayload),
+      // .select('id') so the new order can be announced to the ops planner
+      // below. Deliberately NOT used to judge whether the save worked: that
+      // is still `error` alone, exactly as before. An insert that succeeds
+      // but hands back no row would otherwise land in the catch and be
+      // queued a second time, which is a duplicate sale - far worse than a
+      // missing notification.
+      const { data, error } = await withTimeout(
+        sb.from('sales').insert(salePayload).select('id'),
         8000
       );
       if (error) throw error;
       savedOnline = true;
+      newOrderId = (data && data.length && data[0].id) || null;
     } catch (e) {
       if (/duplicate|unique|23505/i.test((e && e.message) || '')) {
         savedOnline = true;
@@ -2242,6 +2253,28 @@ async function recordSale() {
   // update simply catches up next time this customer is recorded online).
   // Fire-and-forget (not awaited) so the form resets immediately — same
   // pattern as syncCustomerSiteFromSale/ensureCanonicalCustomerAndSite below.
+  /* Tell the ops planner an order has come in.
+
+     Fire-and-forget on purpose, and last in the queue of things that happen
+     after a save. Munya's phone buzzing is worth a lot, but it is worth
+     nothing compared with this rep getting their form back, so nothing here
+     is awaited and nothing here can throw into the save path.
+
+     Only ever for a NEW order that actually reached the database. An edit, a
+     queued save and a failure all leave newOrderId null, which is right: an
+     edit is not news, and a queued sale gets announced by whoever syncs it.
+
+     If this call fails - no signal a second later, the function not
+     deployed, nobody signed up - nothing is lost. The order is in the
+     database, and it appears on the planner's board with a red NEW mark
+     either way. That is the whole reason the mark is worked out from
+     created_at rather than from this message arriving. */
+  if (newOrderId != null) {
+    sb.functions.invoke('notify-rep', {
+      body: { stage: 'new_order', sale_id: newOrderId },
+    }).catch(() => {});
+  }
+
   if (savedOnline) {
     // Snapshot everything this needs BEFORE the form reset below clears the
     // module-level selectedPlace/selectedCustomerId — this IIFE keeps running
@@ -2418,9 +2451,22 @@ async function syncQueue() {
     // for every remaining item — keep them queued and try again later.
     if (networkDown) { remaining.push(item); continue; }
     try {
-      const { error } = await withTimeout(sb.from('sales').insert(item.payload), 8000);
+      // .select('id') to announce it to the ops planner once it lands. As in
+      // the online save, success is still judged by `error` alone - a missing
+      // id costs a notification, never a sale.
+      const { data, error } = await withTimeout(
+        sb.from('sales').insert(item.payload).select('id'), 8000);
       if (error) throw error;
       syncedCount++;
+      // Announced on arrival, not on logging. An order written in a lay-by
+      // at 7am and uploaded at 11 is news to the office at 11 - that is when
+      // they can first do anything about it.
+      const id = (data && data.length && data[0].id) || null;
+      if (id != null) {
+        sb.functions.invoke('notify-rep', {
+          body: { stage: 'new_order', sale_id: id },
+        }).catch(() => {});
+      }
     } catch (e) {
       const msg = (e && e.message) || String(e);
       if (/duplicate|unique|23505/i.test(msg)) {
@@ -3193,6 +3239,12 @@ async function pushButtonTapped(){
       p256dh: j.keys.p256dh,
       auth: j.keys.auth,
       device_label: pushDeviceLabel(),
+      // Which app this phone signed up from. The ops planner writes 'ops' on
+      // its own rows and hears about orders coming in; this app hears about
+      // its own loads going out. One phone can have both installed, and each
+      // gets its own subscription, so without this the sender cannot tell
+      // which traffic a row wants. See phase_g1_ops_order_alerts.sql.
+      app: 'sales',
       expired_at: null,
       last_error: null,
     }, { onConflict: 'endpoint' }).select('id');
@@ -3284,6 +3336,7 @@ async function pushSelfHeal(){
       p256dh: j.keys.p256dh,
       auth: j.keys.auth,
       device_label: pushDeviceLabel(),
+      app: 'sales',   // see the note on the same line in pushButtonTapped
       expired_at: null,
       last_error: null,
     }, { onConflict: 'endpoint' }).select('id');
