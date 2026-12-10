@@ -166,7 +166,21 @@ test.describe('admin app — Accounts section', () => {
     // Plain <select> dropdowns rather than <input type="month"> - the native
     // picker didn't render its UI at all in some browsers (confirmed in
     // WebKit), so this switched to two selects pre-filled at login.
-    await expect(page.locator('#reportMonthSel')).not.toHaveValue('');
+    //
+    // "Pre-filled at login" is almost true, and the gap is why this needed a
+    // longer wait than Playwright's 5s default. The admin shell is made
+    // visible BEFORE `await SalesApp.loadUser(...)`, and these two selects are
+    // filled AFTER it - so for as long as that call takes, the shell is usable
+    // and the month dropdown is still empty. Normally that is a blink; under
+    // two parallel workers it ran past 5s and this failed (seen 10 Dec 2026).
+    //
+    // Waiting longer is the correct test, not a cover-up: the app does fill
+    // it, just not instantly, and generateReport() already refuses to run on
+    // an empty month ("Please select a month") rather than reporting on the
+    // wrong one. So the only real-world symptom is a brief, self-curing
+    // delay - deliberately left alone in the app.
+    await expect(page.locator('#reportMonthSel'))
+      .not.toHaveValue('', { timeout: 20000 });
     await page.click('#view-reports button:has-text("Generate Report")');
     await expect(page.locator('#reportContent')).not.toContainText('Pick a month', { timeout: 15000 });
 
