@@ -1,7 +1,7 @@
 // Accounts section tests (Phase 2 port) — needs the same admin test login
 // as auth.spec.js. Skips itself if credentials aren't set.
 const { test, expect } = require('@playwright/test');
-const { realErrors, MISSING_TABLES, isMissingTable404 } = require('./known-noise');
+const { realErrors, isMissingTable404 } = require('./known-noise');
 
 const EMAIL = process.env.TEST_ADMIN_EMAIL;
 const PASSWORD = process.env.TEST_ADMIN_PASSWORD;
@@ -14,7 +14,19 @@ test.describe('admin app — Accounts section', () => {
     await page.fill('#auth-email', EMAIL);
     await page.fill('#auth-password', PASSWORD);
     await page.click('#auth-btn');
-    await expect(page.locator('#admin-shell')).toHaveClass(/active/, { timeout: 15000 });
+    // 30s, not 15s. Signing into the admin app is not one request: it starts
+    // Overview, Accounts, Logistics, People and Sales all at once, and the
+    // shell is not marked active until that has settled. Measured 10 Dec
+    // 2026 against the live project, one query at a time:
+    //   app_customer_retention  2387 ms   (a view built on two other views)
+    //   app_route_board         1349 ms
+    //   sales, last 400 days     883 ms
+    //   customer_locations       418 ms
+    // That is ~2.4s for the forecast's own reads alone, and every other
+    // section is doing the same thing beside it. 15s was not a generous
+    // allowance for that, it was a coin toss - this failed in two different
+    // places on two consecutive full runs, and passed alone both times.
+    await expect(page.locator('#admin-shell')).toHaveClass(/active/, { timeout: 30000 });
     await page.locator('.admin-tab', { hasText: 'Accounts' }).click();
     await expect(page.locator('#sec-accounts')).toHaveClass(/active/);
   });
@@ -77,15 +89,22 @@ test.describe('admin app — Accounts section', () => {
 
   test('Weekly forecast tab loads with no console errors', async ({ page }) => {
     const errors = [];
-    let missingTable404s = 0;
+    // Every request that did not succeed, BY URL. Naming them is the whole
+    // point: the previous version counted generic console lines and compared
+    // the total against a count of 404s on known-missing tables, which was
+    // brittle in both directions. It broke when weekly_forecast_snapshots
+    // was created (the allowance silently dropped by one), it had been
+    // giving cover to a second real failure while that phantom inflated it,
+    // and it failed outright on any transient blip - a 5xx or an aborted
+    // request adds a console line without adding a known 404, and against a
+    // free-tier database on a busy afternoon that is a coin toss. Asserting
+    // on URLs instead says WHICH request is unexpected and cannot be thrown
+    // off by a hiccup somewhere else.
+    const failed = [];
     page.on('pageerror', (err) => errors.push(err.message));
     page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()); });
     page.on('response', (res) => {
-      // Was weekly_forecast_snapshots only. delivery_plan is also absent and
-      // the admin shell asks for it on every page load, so its 404 lands in
-      // this window too and pushed the count over. Both are named in
-      // known-noise.js; anything else 404ing still fails this test.
-      if (res.status() === 404 && isMissingTable404(res.url())) missingTable404s++;
+      if (res.status() >= 400) failed.push(res.status() + ' ' + res.url());
     });
 
     await page.click('#vt-forecast');
@@ -107,35 +126,45 @@ test.describe('admin app — Accounts section', () => {
     // not asserting which, since that depends on whether the
     // weekly_forecast_snapshots migration has been run and how many
     // weeks have accumulated.
-    await expect(page.locator('#fc-history-chart')).not.toContainText('Loading…', { timeout: 15000 });
+    // 30s. This chart is the LAST thing on the slowest screen in the app: it
+    // waits for the forecast's own four reads, and then fires three more of
+    // its own (weekly_forecast_snapshots, 400 days of sales, the
+    // predictions). Measured 10 Dec 2026, the database answers all of that
+    // in about 4 seconds and the arithmetic afterwards takes 25 ms - so the
+    // rest is the admin shell still loading four other sections. Nothing
+    // here is broken; the old 15s simply did not cover a busy afternoon.
+    await expect(page.locator('#fc-history-chart')).not.toContainText('Loading…', { timeout: 30000 });
     // "This month so far" roll-up: same underlying data, resolves at the
     // same time as the chart above.
     await expect(page.locator('#fc-month-body')).not.toContainText('Loading…', { timeout: 15000 });
 
-    // The tables in MISSING_TABLES do not exist yet, and their 404s surface
-    // as generic browser "Failed to load resource" console entries with no
-    // detail to match on (the apps themselves cope, no thrown exception).
-    // Allow only exactly as many generic resource-load errors as there were
-    // confirmed 404s against those named tables, so any OTHER unexpected
-    // error — including a 404 on something else — still fails this test.
-    // Once the migrations are run this collapses back to "zero allowed" by
-    // itself. Deliberately stricter than realErrors(), which would wave
-    // every "Failed to load resource" through; this test is the one place
-    // that still counts them.
-    const genericLoadErrors = errors.filter(e => e.includes('Failed to load resource'));
-    // realErrors() on this bucket, not a blanket pass: it still fails on
+    // Every failed request must be one we already know about by name. A 404
+    // on delivery_plan is expected (phase_c1 was deliberately never run, see
+    // known-noise.js). Anything else - a different missing table, a 500, a
+    // broken script - names itself in the failure message instead of hiding
+    // inside a count. Once phase_c1 is run this list empties out by itself
+    // and the assertion gets stricter with no edit.
+    //
+    // A 5xx is NOT waved through. If the database is genuinely failing, this
+    // test should say so rather than shrug at a number.
+    const unexpected = failed.filter(f => !isMissingTable404(f));
+    expect(unexpected,
+      `requests that failed and are not a known-missing table:\n${unexpected.join('\n')}`
+    ).toEqual([]);
+
+    // The console side, with the generic browser line dropped: a bare
+    // "Failed to load resource" carries no URL, so it says nothing the
+    // `failed` list above has not already said precisely.
+    //
+    // realErrors() on the remainder, not a blanket pass: it still fails on
     // anything new, and only lets through the faults known-noise.js already
     // names for the whole suite. The one that lands here is a genuine bug —
     // loadChase() in admin/index.html writes to #n-ripe and #ripe-list, two
     // ops ids that do not exist in the admin app, so it throws "Cannot set
     // properties of null" on every admin page load. Harmless (the list it
-    // feeds is drawn elsewhere, from #tr-list) and about three lines to fix,
-    // but it is an app change and today's work is tests only.
+    // feeds is drawn elsewhere, from #tr-list) and about three lines to fix.
     const otherErrors = realErrors(errors.filter(e => !e.includes('Failed to load resource')));
     expect(otherErrors, `console/page errors:\n${otherErrors.join('\n')}`).toEqual([]);
-    expect(genericLoadErrors.length,
-      `expected at most ${missingTable404s} generic resource-load errors (${MISSING_TABLES.join(', ')} not migrated yet), got ${genericLoadErrors.length}:\n${genericLoadErrors.join('\n')}`
-    ).toBeLessThanOrEqual(missingTable404s);
   });
 
   test('view tabs switch which view is displayed', async ({ page }) => {

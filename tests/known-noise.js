@@ -35,15 +35,21 @@ function realErrors(errors) {
 // tolerating every 404 in sight — a test that watches responses can then stay
 // strict about anything else going missing.
 //
-//  - weekly_forecast_snapshots: the phase_b7 migration has not been run. The
-//    forecast page handles the absence gracefully, so this is cosmetic.
 //  - delivery_plan: the phase_c1 migration has not been run. Confirmed absent
 //    from the live database on 10 Dec 2026. This one is NOT only cosmetic —
 //    the admin Logistics > Dash planning board cannot save, so dragging an
 //    order onto a truck there raises an error popup. Left deliberately: the
 //    board is unused, and the Assign button on the delivery board already
 //    does that job properly through delivery_assignment.
-const MISSING_TABLES = ['weekly_forecast_snapshots', 'delivery_plan'];
+//
+// weekly_forecast_snapshots WAS listed here and has been removed: it EXISTS
+// on the live database and holds 15 rows (measured 10 Dec 2026, answering in
+// 437 ms). Leaving it listed was not harmless. The forecast test allows one
+// generic "failed to load" console line per 404 against this list, so a
+// phantom entry inflated that allowance by one and quietly gave cover to a
+// second, real failure. Anything added here must be re-checked against the
+// live database, not inherited.
+const MISSING_TABLES = ['delivery_plan'];
 
 /** True if this URL is a request against a table known not to exist. */
 function isMissingTable404(url) {

@@ -38,11 +38,17 @@ test.describe('standalone Accounts app', () => {
 
   test('Weekly forecast tab loads with no console errors', async ({ page }) => {
     const errors = [];
-    let missingSnapshotTable404s = 0;
+    // Failed requests BY URL rather than as a count - see the long note on
+    // the same change in accounts.spec.js. In short: counting generic
+    // console lines against a tally of expected 404s breaks the moment a
+    // table gets created, gives cover to real failures until then, and fails
+    // on any transient hiccup. weekly_forecast_snapshots is the table this
+    // used to tally, and it now EXISTS (15 rows, measured 10 Dec 2026).
+    const failed = [];
     page.on('pageerror', (err) => errors.push(err.message));
     page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()); });
     page.on('response', (res) => {
-      if (res.status() === 404 && res.url().includes('weekly_forecast_snapshots')) missingSnapshotTable404s++;
+      if (res.status() >= 400) failed.push(res.status() + ' ' + res.url());
     });
 
     await page.click('#vt-forecast');
@@ -71,19 +77,16 @@ test.describe('standalone Accounts app', () => {
     // same time as the chart above.
     await expect(page.locator('#fc-month-body')).not.toContainText('Loading…', { timeout: 15000 });
 
-    // weekly_forecast_snapshots won't exist until the phase_b7 migration
-    // is run — until then, its 404s surface as generic browser "Failed to
-    // load resource" console entries (the app itself handles the missing
-    // table gracefully, no thrown exception). Allow only exactly as many
-    // generic resource-load errors as confirmed 404s against that one
-    // table, so any other unexpected error — including a 404 on some
-    // other resource — still fails this test. Once the migration is run,
-    // this collapses back to "zero errors allowed" on its own.
-    const genericLoadErrors = errors.filter(e => e.includes('Failed to load resource'));
+    // Nothing on this screen is allowed to fail to load. This app does not
+    // touch delivery_plan (that is the admin shell), and
+    // weekly_forecast_snapshots now exists, so the honest expectation here
+    // is simply: no failed requests at all. If one appears, the message
+    // names the URL instead of reporting that a count went up by one.
+    expect(failed, `requests that failed:\n${failed.join('\n')}`).toEqual([]);
+
+    // The bare "Failed to load resource" line carries no URL, so it adds
+    // nothing the list above has not already said precisely.
     const otherErrors = errors.filter(e => !e.includes('Failed to load resource'));
     expect(otherErrors, `console/page errors:\n${otherErrors.join('\n')}`).toEqual([]);
-    expect(genericLoadErrors.length,
-      `expected at most ${missingSnapshotTable404s} generic resource-load errors (weekly_forecast_snapshots not migrated yet), got ${genericLoadErrors.length}:\n${genericLoadErrors.join('\n')}`
-    ).toBeLessThanOrEqual(missingSnapshotTable404s);
   });
 });
