@@ -11,6 +11,19 @@ module.exports = defineConfig({
   // serially). If flakiness reappears, drop to `npx playwright test
   // --workers=1` rather than raising this back up.
   workers: 2,
+  // Playwright allows 30s per test by default. That is too tight here: these
+  // tests sign in to a real Supabase project and wait on real queries, and
+  // several legitimately take 10-20s on their own. Under two workers, with
+  // anything else running on the machine, they tip past 30s and fail as a
+  // bare "Test timeout of 30000ms exceeded" with nothing actually wrong.
+  // Seen on 10 Dec 2026: two different accounts tests timed out on one full
+  // run, a different spec timed out on the run before, and every one of them
+  // passed on its own a minute later.
+  //
+  // Raised rather than dropping to a single worker, which would push the full
+  // suite past 25 minutes. If timeouts come back anyway, the machine is the
+  // problem, not this number — run `npx playwright test --workers=1`.
+  timeout: 60000,
   retries: 0,
   reporter: [['list']],
   use: {
