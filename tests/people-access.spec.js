@@ -227,15 +227,33 @@ test.describe('admin app — People and access', () => {
     expect(m.scroll, 'the content does not overflow, so nothing can scroll')
       .toBeGreaterThan(m.client + 2);
 
+    // Bring the last person INTO view, rather than scrolling to the very
+    // bottom of the page and hoping they happen to still be on screen there.
+    //
+    // The change log sits BELOW everyone and grows every time somebody's
+    // access changes — including every run of app-doors.spec.js, which
+    // changes a test login's access and puts it back. It is ~530px tall now,
+    // against a 720px window, so scrolling to the end leaves the last person
+    // about 60px above the top of the screen and this failed. The page was
+    // never broken; the assertion just measured the wrong thing, and was
+    // always going to tip over once the log got long enough.
+    //
+    // What actually matters is that the last person can be reached at all —
+    // the bug this test was written for was a squashed, unscrollable list.
     const reached = await page.evaluate(() => {
-      const s = document.getElementById('sec-people');
-      s.scrollTop = s.scrollHeight;
       const cards = document.querySelectorAll('.ppl-card');
-      const r = cards[cards.length - 1].getBoundingClientRect();
+      const last = cards[cards.length - 1];
+      last.scrollIntoView({ block: 'center' });
+      const r = last.getBoundingClientRect();
       return r.top >= 0 && r.bottom <= window.innerHeight + 1;
     });
-    expect(reached, 'the last person is still off screen at full scroll').toBe(true);
-    // The change log sits below everyone, so it is the real end of the page.
+    expect(reached, 'the last person cannot be brought fully into view').toBe(true);
+
+    // And the change log below them is still reachable at the very end.
+    await page.evaluate(() => {
+      const s = document.getElementById('sec-people');
+      s.scrollTop = s.scrollHeight;
+    });
     await expect(page.locator('#ppl-audit')).toBeVisible();
   });
 

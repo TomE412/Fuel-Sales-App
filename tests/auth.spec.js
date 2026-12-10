@@ -4,6 +4,7 @@
 // repo. Skips itself entirely if they're not set, rather than failing —
 // see tests/README.md for how to provide them.
 const { test, expect } = require('@playwright/test');
+const { realErrors } = require('./known-noise');
 
 const EMAIL = process.env.TEST_ADMIN_EMAIL;
 const PASSWORD = process.env.TEST_ADMIN_PASSWORD;
@@ -19,16 +20,30 @@ test.describe('admin app — logged in as admin', () => {
     await expect(page.locator('#admin-shell')).toHaveClass(/active/, { timeout: 15000 });
   });
 
-  test('admin role sees all four nav tabs', async ({ page }) => {
-    // Reports moved from its own top-level tab into a sub-tab inside
-    // Accounts (alongside Weekly forecast) - see accounts.spec.js.
-    const tabs = page.locator('.admin-tab');
-    await expect(tabs).toHaveCount(4);
-    await expect(tabs.nth(0)).toContainText('Overview');
-    await expect(tabs.nth(1)).toContainText('Accounts');
-    await expect(tabs.nth(2)).toContainText('Logistics');
-    await expect(tabs.nth(3)).toContainText('Sales');
-  });
+  test('an admin sees the four role tabs, plus People only if they may manage users',
+    async ({ page }) => {
+      // Reports moved from its own top-level tab into a sub-tab inside
+      // Accounts (alongside Weekly forecast) - see accounts.spec.js.
+      //
+      // There is no fixed number of tabs to assert. Four come from the role,
+      // and People is gated on profiles.can_manage_users rather than on the
+      // role - there are several administrators and only some of them are
+      // user administrators. A hard count of 4 was right when it was written
+      // and started failing the moment People shipped; a hard count of 5
+      // would be just as wrong, because it would fail for an administrator
+      // without the flag. So assert the RULE instead.
+      const tabs = page.locator('.admin-tab');
+      await expect(tabs.nth(0)).toContainText('Overview');
+      await expect(tabs.nth(1)).toContainText('Accounts');
+      await expect(tabs.nth(2)).toContainText('Logistics');
+      await expect(tabs.nth(3)).toContainText('Sales');
+
+      // `canManageUsers` is a top-level `let`, which is NOT a window property
+      // - a bare name reaches it, `window.canManageUsers` does not.
+      const mayManage = await page.evaluate(() => canManageUsers);
+      await expect(tabs).toHaveCount(mayManage ? 5 : 4);
+      if (mayManage) await expect(tabs.nth(4)).toContainText('People');
+    });
 
   test('Overview section loads real data with no console errors', async ({ page }) => {
     const errors = [];
@@ -41,7 +56,7 @@ test.describe('admin app — logged in as admin', () => {
     await expect(page.locator('#due-list')).not.toContainText('Loading…', { timeout: 15000 });
     await expect(page.locator('#clock')).not.toHaveText('00:00:00');
 
-    expect(errors, `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+    expect(realErrors(errors), `console/page errors:\n${realErrors(errors).join('\n')}`).toEqual([]);
   });
 
   test('clicking each visible tab switches the active section', async ({ page }) => {

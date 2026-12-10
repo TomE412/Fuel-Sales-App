@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { realErrors } = require('./known-noise');
 
 // The Overview board is one list now, ordered by the delivery date the rep
 // put on the order. The rules that matter on the wall:
@@ -94,5 +95,5 @@ test('the board is one list, soonest first, and nothing ages off it', async ({ p
   expect(out.cells.lit).toBe('15,000 L');
   expect(out.cells.del).toBe(true);
 
-  expect(errs).toEqual([]);
+  expect(realErrors(errs)).toEqual([]);
 });

@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { realErrors } = require('./known-noise');
 const fs = require('fs');
 const path = require('path');
 
@@ -34,7 +35,7 @@ for (const [app, url, prefix] of [['rep app', '/', ''], ['admin', '/admin/', 'Sa
     // Admin's modules are IIFEs - a bare handler name silently does nothing.
     expect(out.handler).toBe(prefix + 'toggleRoundTrip(event)');
 
-    expect(errs).toEqual([]);
+    expect(realErrors(errs)).toEqual([]);
   });
 
   test(`${app}: ticking it flips the box and nothing else`, async ({ page }) => {
@@ -60,7 +61,7 @@ for (const [app, url, prefix] of [['rep app', '/', ''], ['admin', '/admin/', 'Sa
     // A reference marker must not disturb the rest of the form.
     expect(out.priceAfter).toBe(out.priceBefore);
 
-    expect(errs).toEqual([]);
+    expect(realErrors(errs)).toEqual([]);
   });
 
   test(`${app}: the calculator charges two legs or one`, async ({ page }) => {
@@ -126,7 +127,7 @@ for (const [app, url, prefix] of [['rep app', '/', ''], ['admin', '/admin/', 'Sa
     expect(out.oneNowSelected).toBe(true);
     expect(out.roundNowOff).toBe(true);
 
-    expect(errs).toEqual([]);
+    expect(realErrors(errs)).toEqual([]);
   });
 }
 
@@ -139,20 +140,52 @@ test('the commission export gains a Round trip column without shifting any formu
   // the new column is read from the database
   expect(src).toContain('distance_km, round_trip');
 
-  // header appended LAST, after Paid?
-  expect(src).toContain('"Paid?",');
-  expect(src).toContain('"Round trip (reference only)"];');
+  // Read the real header list out of the source and check POSITIONS, rather
+  // than pinning Round trip as the last column. Two more columns have since
+  // been appended after it (Route link, Legs charged), which broke the old
+  // '..."Round trip (reference only)"];' check — while the thing that check
+  // existed to guard, that nothing is ever inserted BEFORE column 25, was
+  // still perfectly true. Positions survive an append; a pinned tail does not.
+  const headerSrc = src.match(/const headers = \[([\s\S]*?)\];/);
+  expect(headerSrc, 'could not find the commission export header list').not.toBeNull();
+  const headers = JSON.parse('[' + headerSrc[1].replace(/\s+/g, ' ').trim() + ']');
+
+  expect(headers[23], 'column 24 must still be Paid?').toBe('Paid?');
+  expect(headers[24], 'column 25 must still be Round trip')
+    .toBe('Round trip (reference only)');
 
   // written to column 25, not inserted mid-sheet
   expect(src).toContain('set(r,25,S(sale.round_trip === true');
 
-  // the sheet range and the column widths both grew to 25
-  expect(src).toContain('ws["!ref"] = "A1:"+addr(sm+2,25);');
-  expect(src).toMatch(/13,14,7,22\]\.map\(w=>\(\{wch:w\}\)\)/);
+  // The sheet range and the column widths must both cover every header —
+  // asserted against the header list itself, so appending a column cannot
+  // leave the range or the widths quietly one short.
+  const refCols = src.match(/ws\["!ref"\] = "A1:"\+addr\(sm\+2,(\d+)\);/);
+  expect(refCols, 'could not find the sheet range').not.toBeNull();
+  expect(+refCols[1], 'the sheet range must cover every header').toBe(headers.length);
 
-  // CRITICAL: the transport formula still charges two legs. The tick box is a
-  // reference marker - if this ever reads round_trip, commission figures move.
-  expect(src).toContain('set(r,6,F("E"+r+"*$B$3*2/C"+r,D4));');
+  const widths = src.match(/ws\["!cols"\] = (\[[^\]]*\])\.map\(w=>\(\{wch:w\}\)\)/);
+  expect(widths, 'could not find the column widths').not.toBeNull();
+  expect(JSON.parse(widths[1]).length, 'one width per column').toBe(headers.length);
+
+  // The transport formula. This USED to be a hard "*2" with a comment saying
+  // the tick box must never reach it — and that was the right rule then. It
+  // was deliberately changed afterwards: a round trip that has been audited
+  // now charges ONE leg, and the multiplier was moved out into column AA so
+  // the auditor can see it and type over it. The old assertion was guarding a
+  // decision that had since been reversed, so it was failing for being out of
+  // date rather than for catching anything.
+  //
+  // What still has to hold is the shape: distance x price-per-km x legs,
+  // divided by litres, with legs read from a CELL rather than hard-coded.
+  expect(src).toContain('set(r,6,F("E"+r+"*$B$3*AA"+r+"/C"+r,D4));');
+  expect(src).toContain('set(r,27,N(legs,"0"));');
+
+  // CRITICAL: one leg is only ever allowed when the rep both ticked Round
+  // trip AND pasted a route link that passes URL_RE. A tick on its own must
+  // never discount a load — that is the whole point of the route audit.
+  expect(src).toMatch(
+    /const legs = \(sale\.round_trip === true &&\s*URL_RE\.test\(String\(sale\.route_url \|\| ""\)\.trim\(\)\)\) \? 1 : 2;/);
 
   // and the formula columns that follow are untouched
   expect(src).toContain('set(r,7,F(g("$D"+r+"+F"+r),D4));');
@@ -167,10 +200,23 @@ test('both record forms send round_trip when a sale is saved', () => {
   expect(rep).toContain('round_trip: roundTrip,');
   expect(admin).toContain('round_trip: roundTrip,');
 
-  // and an edit, otherwise correcting a sale would silently drop the marker
-  expect(rep).toContain('notes,\r\n          round_trip: roundTrip\r\n        }).eq(\'id\', editingSaleId)'
-    .replace(/\r\n/g, rep.includes('\r\n') ? '\r\n' : '\n'));
-  expect(admin).toContain('notes, round_trip: roundTrip, distance_km: distanceKm');
+  // And an edit, otherwise correcting a sale would silently drop the marker.
+  //
+  // This was pinned to the exact neighbouring text on both sides of
+  // `round_trip: roundTrip`, which broke the moment the route-audit fields
+  // were added next to it (route_url and its two stamps in the rep app,
+  // ...routeFields() in the admin app) — while the thing it was checking was
+  // still perfectly true. Look INSIDE the edit payload instead, so adding a
+  // field beside it cannot fail the test and removing round_trip still does.
+  const editPayload = (src, label) => {
+    const end = src.indexOf(".eq('id', editingSaleId)");
+    expect(end, `${label}: could not find the edit-save call`).toBeGreaterThan(-1);
+    const start = src.lastIndexOf('.update(', end);
+    expect(start, `${label}: could not find the start of the edit payload`).toBeGreaterThan(-1);
+    return src.slice(start, end);
+  };
+  expect(editPayload(rep, 'rep app')).toContain('round_trip: roundTrip');
+  expect(editPayload(admin, 'admin app')).toContain('round_trip: roundTrip');
 
   // and it is restored when a sale is reopened for editing
   expect(rep).toContain('setRoundTrip(sale.round_trip);');

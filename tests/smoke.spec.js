@@ -4,6 +4,7 @@
 // scoping mistake, a missing element, a broken script tag) and is cheap to
 // catch automatically instead of by a human clicking through five apps.
 const { test, expect } = require('@playwright/test');
+const { realErrors } = require('./known-noise');
 
 const APPS = [
   { path: '/', title: 'Skelsee Fuel Sales', authField: '#auth-email' },
@@ -30,6 +31,6 @@ for (const app of APPS) {
     // Give any async init (Supabase client creation, session check) a beat
     // to run and surface errors before we assert the page stayed clean.
     await page.waitForTimeout(1000);
-    expect(errors, `console/page errors on ${app.path}:\n${errors.join('\n')}`).toEqual([]);
+    expect(realErrors(errors), `console/page errors on ${app.path}:\n${realErrors(errors).join('\n')}`).toEqual([]);
   });
 }

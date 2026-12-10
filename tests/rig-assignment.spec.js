@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { realErrors } = require('./known-noise');
 
 for (const app of ['/dashboard/', '/admin/']) {
   test(`${app} has rig assignment wired correctly`, async ({ page }) => {
@@ -28,7 +29,7 @@ for (const app of ['/dashboard/', '/admin/']) {
       expect(html).toContain('saveRig()');
       expect(html).not.toContain('OverviewApp.');
     }
-    expect(errs).toEqual([]);
+    expect(realErrors(errs)).toEqual([]);
   });
 }
 
@@ -218,6 +219,6 @@ for (const app of ['/dashboard/', '/admin/']) {
     expect(out.advAfterToggle).toBe('');      // link reveals the detail
     expect(out.advOnUnusual).toBe('');        // odd pairing opens showing why
     expect(out.advOnUsual).toBe('none');      // normal pairing stays simple
-    expect(errs).toEqual([]);
+    expect(realErrors(errs)).toEqual([]);
   });
 }

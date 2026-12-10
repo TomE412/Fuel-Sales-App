@@ -90,8 +90,35 @@ const setAccess = (browser, name, patch) => asAdmin(browser, (page) =>
 // with sales.spec.js, so leaving it locked out would break another spec.
 const restore = (browser, name) => setAccess(browser, name, { app_access: null, active: true });
 
+// These tests SHARE LIVE STATE: they lock the guinea pig out, check the door
+// held, then put them back. With the project's default fullyParallel setting
+// they get spread across workers and overlap — one test's restore lands in
+// the middle of another's locked-out window, and both see the wrong thing.
+// Run in order, in one worker. (Confirmed: "unticking an app actually shuts
+// that door" and "switching a login off stops it everywhere" both failed in
+// the full suite and both passed when the file was run on its own.)
+test.describe.configure({ mode: 'serial' });
+
 test.describe('front door on every app', () => {
   test.skip(!EMAIL || !PASSWORD, 'TEST_ADMIN_EMAIL / TEST_ADMIN_PASSWORD not set — see tests/README.md');
+
+  // What the access columns looked like before this file touched anything.
+  // The closing test compares against this rather than against "nobody is
+  // restricted", which was true when it was written and is not true now:
+  // real people have deliberately restricted access, and one old login is
+  // deliberately switched off. Asserting an empty list made the test report
+  // somebody's settings as test damage.
+  let baseline = null;
+
+  test.beforeAll(async ({ browser }) => {
+    if (!EMAIL || !PASSWORD) return;
+    baseline = await asAdmin(browser, (page) => page.evaluate(async () => {
+      const { data } = await sb.from('profiles').select('full_name,app_access,active');
+      return (data || [])
+        .map(p => `${p.full_name}|${JSON.stringify(p.app_access)}|${p.active}`)
+        .sort();
+    }));
+  });
 
   test('nobody was locked out: an administrator still opens all five', async ({ browser }) => {
     test.setTimeout(180000);
@@ -187,14 +214,17 @@ test.describe('front door on every app', () => {
   });
 
   test('everyone is left exactly as they started', async ({ browser }) => {
-    const state = await asAdmin(browser, (page) => page.evaluate(async () => {
+    // Compared against the baseline taken before this file ran, not against
+    // an empty list. Somebody having restricted access is not damage — it is
+    // the feature working. Damage is somebody's access being DIFFERENT from
+    // how this file found it, which is what this now checks.
+    const after = await asAdmin(browser, (page) => page.evaluate(async () => {
       const { data } = await sb.from('profiles').select('full_name,app_access,active');
-      return {
-        restricted: (data || []).filter(p => p.app_access !== null).map(p => p.full_name),
-        off: (data || []).filter(p => p.active === false).map(p => p.full_name),
-      };
+      return (data || [])
+        .map(p => `${p.full_name}|${JSON.stringify(p.app_access)}|${p.active}`)
+        .sort();
     }));
-    expect(state.restricted, 'a test left somebody with restricted access').toEqual([]);
-    expect(state.off, 'a test left somebody switched off').toEqual([]);
+    expect(baseline, 'the baseline was never taken — did beforeAll run?').not.toBeNull();
+    expect(after, 'a test changed somebody\'s access and did not put it back').toEqual(baseline);
   });
 });

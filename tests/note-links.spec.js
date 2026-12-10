@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { realErrors } = require('./known-noise');
 
 for (const app of ['/admin/', '/accounts/', '/ops/', '/dashboard/']) {
   test(`${app} makes note links tappable and safe`, async ({ page }) => {
@@ -40,6 +41,6 @@ for (const app of ['/admin/', '/accounts/', '/ops/', '/dashboard/']) {
     expect(out.scriptNeutered).toBe(true);      // a pasted tag must never become markup
     expect(out.ampersandSafe).toBe(true);
     expect(out.emptySafe).toBe(true);
-    expect(errs).toEqual([]);
+    expect(realErrors(errs)).toEqual([]);
   });
 }

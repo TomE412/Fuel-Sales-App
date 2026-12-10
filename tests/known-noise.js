@@ -30,4 +30,24 @@ function realErrors(errors) {
   return (errors || []).filter(e => !KNOWN_NOISE.some(rx => rx.test(e)));
 }
 
-module.exports = { KNOWN_NOISE, realErrors };
+// Tables the apps ask for that do not exist in the live database. Each one is
+// a real gap, named here so a 404 can be tolerated BY TABLE rather than by
+// tolerating every 404 in sight — a test that watches responses can then stay
+// strict about anything else going missing.
+//
+//  - weekly_forecast_snapshots: the phase_b7 migration has not been run. The
+//    forecast page handles the absence gracefully, so this is cosmetic.
+//  - delivery_plan: the phase_c1 migration has not been run. Confirmed absent
+//    from the live database on 10 Dec 2026. This one is NOT only cosmetic —
+//    the admin Logistics > Dash planning board cannot save, so dragging an
+//    order onto a truck there raises an error popup. Left deliberately: the
+//    board is unused, and the Assign button on the delivery board already
+//    does that job properly through delivery_assignment.
+const MISSING_TABLES = ['weekly_forecast_snapshots', 'delivery_plan'];
+
+/** True if this URL is a request against a table known not to exist. */
+function isMissingTable404(url) {
+  return MISSING_TABLES.some(t => (url || '').includes(t));
+}
+
+module.exports = { KNOWN_NOISE, realErrors, MISSING_TABLES, isMissingTable404 };

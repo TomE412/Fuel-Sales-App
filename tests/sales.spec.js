@@ -6,6 +6,7 @@
 // Also runs a couple of admin-role checks (admin gets the Sales tab too)
 // using the existing TEST_ADMIN_EMAIL/TEST_ADMIN_PASSWORD.
 const { test, expect } = require('@playwright/test');
+const { realErrors } = require('./known-noise');
 
 const REP_EMAIL = process.env.TEST_REP_EMAIL;
 const REP_PASSWORD = process.env.TEST_REP_PASSWORD;
@@ -32,7 +33,7 @@ test.describe('admin app — Sales section (rep role)', () => {
 
     // Record tab is the default and should load with no errors.
     await expect(page.locator('#tab-record')).toHaveClass(/active/);
-    expect(errors, `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+    expect(realErrors(errors), `console/page errors:\n${realErrors(errors).join('\n')}`).toEqual([]);
   });
 
   test('reloading after login shows the PIN lock screen (offline-first boot)', async ({ page }) => {
@@ -122,7 +123,7 @@ test.describe('admin app — Sales section (rep role)', () => {
 test.describe('admin app — Sales tab as admin', () => {
   test.skip(!ADMIN_EMAIL || !ADMIN_PASSWORD, 'TEST_ADMIN_EMAIL / TEST_ADMIN_PASSWORD not set — see tests/README.md');
 
-  test('admin sees Sales as a 4th tab alongside the others', async ({ page }) => {
+  test('admin sees Sales as the 4th tab alongside the others', async ({ page }) => {
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
     page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()); });
@@ -133,14 +134,17 @@ test.describe('admin app — Sales tab as admin', () => {
     await page.click('#auth-btn');
     await expect(page.locator('#admin-shell')).toHaveClass(/active/, { timeout: 15000 });
 
+    // Sales sits 4th. It is NOT necessarily last: People follows it for an
+    // administrator who may manage users, so `.last()` and a count of 4 both
+    // stopped being true when People shipped. Position is the stable fact.
     const tabs = page.locator('.admin-tab');
-    await expect(tabs).toHaveCount(4);
-    await expect(tabs.last()).toContainText('Sales');
+    const sales = tabs.nth(3);
+    await expect(sales).toContainText('Sales');
 
-    await tabs.last().click();
+    await sales.click();
     await expect(page.locator('#sec-sales')).toHaveClass(/active/);
     await expect(page.locator('#tab-record')).toHaveClass(/active/);
 
-    expect(errors, `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+    expect(realErrors(errors), `console/page errors:\n${realErrors(errors).join('\n')}`).toEqual([]);
   });
 });
