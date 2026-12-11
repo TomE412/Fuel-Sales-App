@@ -16,6 +16,13 @@ for (const app of ['/admin/', '/accounts/', '/']) {
         gte: (c,v) => { calls.push(['gte',c,v]); return q; },
         lt: (c,v) => { calls.push(['lt',c,v]); return q; },
         neq: (c,v) => { calls.push(['neq',c,v]); return q; },
+        // Real PostgREST builders have these, and the apps now use them to page
+        // past the 1000-row response cap. Without them on the stub, the app
+        // throws on a method that exists in the browser and the failure looks
+        // like an app bug. range() returns q, whose then() resolves an empty
+        // page, which ends the paging loop on its first turn.
+        order: (c,v) => { calls.push(['order',c,v]); return q; },
+        range: (a,b) => { calls.push(['range',a,b]); return q; },
         then: (res) => res({ data: [], error: null }),
       };
       sb.from = () => q;

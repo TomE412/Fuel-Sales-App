@@ -882,11 +882,20 @@ async function fetchData(){
     const daysBack=120;
     const fromDate=new Date();
     fromDate.setDate(fromDate.getDate()-daysBack);
-    const {data,error}=await sb.from('sales')
+    /* Paged, NOT one request. PostgREST returns at most 1000 rows and gives no
+       sign that it truncated, and 120 days of sales is past that at current
+       volumes. The order here is payment_due ascending, so the rows that fell
+       off the end were the ones due furthest in the future - which is exactly
+       the newest credit-term sales. A rep would log an order, see it on the
+       phone, and it would be missing from the Sales tracker. Reported
+       11 Dec 2026; nothing to do with signal.
+       The second sort key matters: paging by offset over a column with ties
+       (and nulls) can repeat or skip rows between pages, so id breaks ties. */
+    const data = await perfFetchAll(()=>sb.from('sales')
       .select('id,sale_date,delivery_date,payment_due,payment_term,customer,location,litres,price_per_litre,cost_price,price_tba,fuel_type,rep_name,status,paid,invoiced,notes,delivered_at,cost_check_at,cost_check_by,round_trip,route_url,route_url_at,route_url_by,distance_km')
-      .gte('sale_date',fromDate.toISOString().split('T')[0])
-      .order('payment_due',{ascending:true});
-    if(error)throw error;
+      .gte('sale_date',localISO(fromDate))
+      .order('payment_due',{ascending:true})
+      .order('id',{ascending:true}));
     allSales=(data||[]).filter(s=>s.status!=='cancelled').map(s=>({
       id:s.id,
       date:(s.sale_date||'').split('T')[0],
@@ -1226,7 +1235,11 @@ async function setupReportControls(){
     const {data:reps}=await sb.from('profiles').select('full_name').in('role',['rep','admin']).order('full_name');
     let names=(reps||[]).map(p=>p.full_name);
     if(!names.length){
-      const {data:sr}=await sb.from('sales').select('rep_name');
+      // Newest first: this is capped at 1000 rows, and an arbitrary 1000 can
+      // miss a rep who is selling right now. Deliberately not paged - it only
+      // feeds a dropdown, and paging it would add round trips to a tab that
+      // is already slow to open.
+      const {data:sr}=await sb.from('sales').select('rep_name').order('id',{ascending:false});
       names=[...new Set((sr||[]).map(s=>s.rep_name).filter(Boolean))].sort();
     }
     rep.innerHTML='<option value="__all__">All reps</option>'+names.map(n=>'<option>'+n+'</option>').join('');
@@ -1567,7 +1580,10 @@ function renderMonthly(){
   const el = document.getElementById('mv-chart');
   if(!MONTHLY.length){ el.innerHTML='<div class="empty-msg">No data</div>'; return; }
   const max = Math.max(...MONTHLY.map(m=>m.total_litres||0), 1);
-  const thisMonth = new Date().toISOString().slice(0,7);
+  // localISO, not toISOString: between midnight and 2am Harare time the UTC
+  // clock is still on the previous day, which on the 1st of a month put the
+  // highlight on the wrong bar.
+  const thisMonth = localISO(new Date()).slice(0,7);
   el.innerHTML = MONTHLY.map(m=>{
     const h = Math.max(Math.round(((m.total_litres||0)/max)*110), 3);
     const isCur = m.month_key===thisMonth;
@@ -1758,7 +1774,9 @@ async function perfInit(){
   } catch(e) {}
   try {
     // Catch any name that appears on a sale but not in profiles.
-    const { data: srn } = await sb.from('sales').select('rep_name');
+    // Newest first, for the same reason as the tracker's rep list: capped at
+    // 1000 rows, so take the most recent 1000 rather than an arbitrary set.
+    const { data: srn } = await sb.from('sales').select('rep_name').order('id',{ascending:false});
     (srn || []).forEach(r => {
       const n = (r.rep_name || '').trim();
       if (n && !names.includes(n)) names.push(n);
@@ -2472,9 +2490,10 @@ async function generateReport() {
 
     if (error) throw error;
 
-    const { data: allCustomers } = await sb
-      .from('sales')
-      .select('customer');
+    // Paged: this is every sale ever recorded, far past the 1000-row cap, and
+    // a truncated list silently miscounts which customers are new this month.
+    const allCustomers = await perfFetchAll(()=>sb.from('sales')
+      .select('customer').order('id',{ascending:true}));
 
     reportData = {
       month: startDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
@@ -3358,7 +3377,7 @@ async function uGo(what){
     return;
   }
   if(what==='sold'){
-    document.getElementById('usold-date').value=new Date().toISOString().split('T')[0];
+    document.getElementById('usold-date').value=localISO(new Date());
     document.getElementById('usold-litres').value='';
     document.getElementById('usold-price').value='';
     document.getElementById('usold-notes').value='';
@@ -3430,7 +3449,9 @@ async function saveSold(){
   const repId=document.getElementById('usold-rep').value||null;
 
   if(!d){ err.textContent='Pick the date of the sale.'; return; }
-  if(d>new Date().toISOString().split('T')[0]){ err.textContent='That date is in the future.'; return; }
+  // localISO: against the UTC date, today's date was rejected as "in the
+  // future" between midnight and 2am Harare time.
+  if(d>localISO(new Date())){ err.textContent='That date is in the future.'; return; }
   if(!litres||litres<=0){ err.textContent='Enter how many litres.'; return; }
   if(!tba && (!price||price<=0)){ err.textContent='Enter the price, or tick TBA.'; return; }
   if(!repId){ err.textContent='Pick which rep made the sale.'; return; }
@@ -3518,7 +3539,7 @@ function openLost(customer){
   lostCustomer=customer;
   lostReason='pricing';
   document.getElementById('lost-who').textContent=customer;
-  document.getElementById('lost-date').value=new Date().toISOString().split('T')[0];
+  document.getElementById('lost-date').value=localISO(new Date());
   document.getElementById('lost-litres').value='';
   document.getElementById('lost-notes').value='';
   document.getElementById('lost-err').textContent='';
@@ -3539,7 +3560,9 @@ async function saveLost(){
   if(!lostCustomer){ err.textContent='No customer.'; return; }
   const d=document.getElementById('lost-date').value;
   if(!d){ err.textContent='Pick the date they bought elsewhere.'; return; }
-  if(d>new Date().toISOString().split('T')[0]){ err.textContent='That date is in the future.'; return; }
+  // localISO: against the UTC date, today's date was rejected as "in the
+  // future" between midnight and 2am Harare time.
+  if(d>localISO(new Date())){ err.textContent='That date is in the future.'; return; }
 
   const litres=parseInt(document.getElementById('lost-litres').value)||null;
   const notes=(document.getElementById('lost-notes').value||'').trim()||null;
@@ -3551,7 +3574,17 @@ async function saveLost(){
         .select('id').ilike('invoice_name',lostCustomer).limit(1).maybeSingle();
       if(cl) cid=cl.id;
     }catch(_){}
-    const who=document.getElementById('user-name')?.textContent||null;
+    /* This used to read #user-name, an element that does not exist in this
+       app, so every lost sale was filed with no name against it. Read the
+       signed-in person the same way the back-entry form does. */
+    let who=null;
+    try{
+      const {data:{user}}=await sb.auth.getUser();
+      if(user){
+        const {data:prof}=await sb.from('profiles').select('full_name').eq('id',user.id).maybeSingle();
+        who=prof?.full_name||user.email||null;
+      }
+    }catch(_){}
     const {error}=await sb.from('lost_sales').insert({
       customer:lostCustomer,
       customer_id:cid,
@@ -3628,22 +3661,23 @@ async function loadForecast(){
 
   try{
     const from=new Date(); from.setDate(from.getDate()-400);
-    const [retRes,salesRes,custRes,boardRes]=await Promise.all([
+    // 400 days of sales is roughly three times the 1000-row cap, so this was
+    // forecasting off whatever the first page happened to hold. Paged now.
+    const [retRes,sales,custRes,boardRes]=await Promise.all([
       sb.from('app_customer_retention')
         .select('customer,last_order,days_since_last,avg_cycle_days,avg_litres,total_litres,ripeness_pct,status'),
-      sb.from('sales')
+      perfFetchAll(()=>sb.from('sales')
         .select('customer,customer_id,location,litres,fuel_type,sale_date,delivery_date,payment_due,payment_term,price_per_litre,price_tba,paid,status')
-        .gte('sale_date',from.toISOString().split('T')[0])
+        .gte('sale_date',localISO(from))
         .neq('status','cancelled')
-        .order('sale_date',{ascending:false}),
+        .order('sale_date',{ascending:false})
+        .order('id',{ascending:true})),
       sb.from('customer_locations').select('id,invoice_name'),
       sb.from('app_route_board').select('place,route_key,route_name,customer_id')
     ]);
     if(retRes.error) throw retRes.error;
-    if(salesRes.error) throw salesRes.error;
 
     const retention=retRes.data||[];
-    const sales=salesRes.data||[];
     const custNames=custRes.data||[];
     const board=boardRes.data||[];
 
@@ -4026,11 +4060,15 @@ async function loadForecastHistory(){
       return;
     }
     const earliest = snaps[0].week_start;
-    const [{data:actualSales},{data:expectedRows}] = await Promise.all([
-      sb.from('sales')
+    // Paged: this reaches back to the first forecast snapshot ever taken, so
+    // it grows past 1000 rows and was quietly scoring the forecast against a
+    // partial set of real deliveries.
+    const [actualSales,{data:expectedRows}] = await Promise.all([
+      perfFetchAll(()=>sb.from('sales')
         .select('customer,litres,delivery_date,status')
         .gte('delivery_date', earliest)
-        .neq('status','cancelled'),
+        .neq('status','cancelled')
+        .order('id',{ascending:true})),
       sb.from('weekly_forecast_predictions')
         .select('week_start,customer,expected_date,expected_litres')
         .gte('week_start', earliest)

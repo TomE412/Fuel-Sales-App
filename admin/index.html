@@ -5190,11 +5190,19 @@ const AccountsApp = (() => {
       const daysBack = 120;
       const fromDate = new Date();
       fromDate.setDate(fromDate.getDate()-daysBack);
-      const { data, error } = await sb.from('sales')
+      /* Paged, NOT one request. PostgREST returns at most 1000 rows and gives
+         no sign that it truncated, and 120 days of sales is past that at
+         current volumes. The order is payment_due ascending, so the rows that
+         fell off the end were the ones due furthest in the future - exactly
+         the newest credit-term sales. A rep logged an order, saw it on the
+         phone, and it was missing from the Sales tracker. Reported
+         11 Dec 2026. id breaks ties so offset paging cannot repeat or skip a
+         row between pages. */
+      const data = await perfFetchAll(()=>sb.from('sales')
         .select('id,sale_date,delivery_date,payment_due,payment_term,customer,location,litres,price_per_litre,cost_price,price_tba,fuel_type,rep_name,status,paid,notes,delivered_at,cost_check_at,cost_check_by,round_trip,route_url,route_url_at,route_url_by,distance_km')
-        .gte('sale_date',fromDate.toISOString().split('T')[0])
-        .order('payment_due',{ascending:true});
-      if(error) throw error;
+        .gte('sale_date',localISO(fromDate))
+        .order('payment_due',{ascending:true})
+        .order('id',{ascending:true}));
       allSales = (data||[]).filter(s=>s.status!=='cancelled').map(s=>({
         id:s.id,
         date:(s.sale_date||'').split('T')[0],
@@ -6526,22 +6534,23 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
 
     try{
       const from=new Date(); from.setDate(from.getDate()-400);
-      const [retRes,salesRes,custRes,boardRes]=await Promise.all([
+      // 400 days of sales is about three times the 1000-row cap, so this was
+      // forecasting off whatever the first page happened to hold. Paged now.
+      const [retRes,sales,custRes,boardRes]=await Promise.all([
         sb.from('app_customer_retention')
           .select('customer,last_order,days_since_last,avg_cycle_days,avg_litres,total_litres,ripeness_pct,status'),
-        sb.from('sales')
+        perfFetchAll(()=>sb.from('sales')
           .select('customer,customer_id,location,litres,fuel_type,sale_date,delivery_date,payment_due,payment_term,price_per_litre,price_tba,paid,status')
-          .gte('sale_date',from.toISOString().split('T')[0])
+          .gte('sale_date',localISO(from))
           .neq('status','cancelled')
-          .order('sale_date',{ascending:false}),
+          .order('sale_date',{ascending:false})
+          .order('id',{ascending:true})),
         sb.from('customer_locations').select('id,invoice_name'),
         sb.from('app_route_board').select('place,route_key,route_name,customer_id')
       ]);
       if(retRes.error) throw retRes.error;
-      if(salesRes.error) throw salesRes.error;
 
       const retention=retRes.data||[];
-      const sales=salesRes.data||[];
       const custNames=custRes.data||[];
       const board=boardRes.data||[];
 
@@ -6907,11 +6916,15 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
         return;
       }
       const earliest = snaps[0].week_start;
-      const [{data:actualSales},{data:expectedRows}] = await Promise.all([
-        sb.from('sales')
+      // Paged: this reaches back to the first forecast snapshot ever taken,
+      // so it grows past 1000 rows and was scoring the forecast against a
+      // partial set of real deliveries.
+      const [actualSales,{data:expectedRows}] = await Promise.all([
+        perfFetchAll(()=>sb.from('sales')
           .select('customer,litres,delivery_date,status')
           .gte('delivery_date', earliest)
-          .neq('status','cancelled'),
+          .neq('status','cancelled')
+          .order('id',{ascending:true})),
         sb.from('weekly_forecast_predictions')
           .select('week_start,customer,expected_date,expected_litres')
           .gte('week_start', earliest)
@@ -7298,12 +7311,15 @@ let FLEETMAP={ vehicles:[], pumps:[], drivers:[], contractors:[], pos:{}, assign
   async function loadSales(){
     try{
       const from=new Date(); from.setDate(from.getDate()-60);
-      const {data,error}=await sb.from('sales')
+      // Paged, and the date bound built from local parts: 60 days of sales is
+      // close enough to the 1000-row cap that it will cross it, and an order
+      // silently absent from the board is worse than a slow board.
+      const data = await perfFetchAll(()=>sb.from('sales')
         .select('id,customer,customer_id,location,litres,fuel_type,sale_date,delivery_date,status,delivered_at,notes,rep_name')
-        .gte('sale_date',from.toISOString().split('T')[0])
+        .gte('sale_date',localISO(from))
         .neq('status','cancelled')
-        .order('delivery_date',{ascending:true});
-      if(error) throw error;
+        .order('delivery_date',{ascending:true})
+        .order('id',{ascending:true}));
       SALES=data||[];
       try{localStorage.setItem('ops_sales',JSON.stringify(SALES));}catch(e){}
     }catch(e){
@@ -12780,10 +12796,10 @@ async function generateReport() {
     if (error) throw error;
 
     // Fetch all customers
-    const { data: allCustomers } = await sb
-      .from('sales')
-      .select('customer')
-      .returns(true);
+    // Paged: this is every sale ever recorded, far past the 1000-row cap, and
+    // a truncated list silently miscounts which customers are new this month.
+    const allCustomers = await perfFetchAll(()=>sb.from('sales')
+      .select('customer').order('id',{ascending:true}));
 
     reportData = {
       month: startDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
