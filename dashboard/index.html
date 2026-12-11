@@ -1026,16 +1026,30 @@ async function syncTable(spec){
   const st = SYNC[spec.key];
   const full = !st.mark || (Date.now() - st.lastFull) > FULL_RELOAD_MS;
 
-  let q = sb.from(spec.table).select(spec.cols);
-  if (spec.filter) q = spec.filter(q);
-  // gte, not gt: two rows written in the same millisecond must not let one
-  // slip through unseen. The overlap is a single row, and the merge below
-  // replaces it by id rather than duplicating it.
-  if (!full) q = q.gte('updated_at', st.mark);
+  /* Paged. PostgREST returns at most 1000 rows per request and gives NO sign
+     that it truncated, so a full reload of 90 days of sales would quietly keep
+     an arbitrary 1000 of them and drop the rest - a load missing from the wall
+     board with nothing on screen to say so. Ordered by the row's own key so
+     paging by offset cannot repeat or skip a row between pages.
+     (/accounts/ hit the same cap for real on 11 Dec 2026.) */
+  const PAGE_ROWS = 1000;
+  const rows = [];
+  for (let from = 0; ; from += PAGE_ROWS) {
+    let q = sb.from(spec.table).select(spec.cols);
+    if (spec.filter) q = spec.filter(q);
+    // gte, not gt: two rows written in the same millisecond must not let one
+    // slip through unseen. The overlap is a single row, and the merge below
+    // replaces it by id rather than duplicating it.
+    if (!full) q = q.gte('updated_at', st.mark);
 
-  const { data, error } = await q;
-  if (error) throw error;
-  const rows = data || [];
+    const { data, error } = await q
+      .order(spec.idField, { ascending: true })
+      .range(from, from + PAGE_ROWS - 1);
+    if (error) throw error;
+    const batch = data || [];
+    rows.push(...batch);
+    if (batch.length < PAGE_ROWS) break;
+  }
 
   if (full) {
     st.rows = rows;

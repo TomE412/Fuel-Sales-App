@@ -1385,9 +1385,30 @@ function daysAgoLocalISO(n){
          String(d.getDate()).padStart(2,'0');
 }
 
+/* PostgREST returns at most 1000 rows per request and gives NO sign that it
+   truncated - a short read looks exactly like a complete one. Anything
+   covering a span of weeks crosses that line as volume grows, and an order
+   silently absent from the board is the worst failure this app can have. So
+   fetch in pages until a page comes back short. Each page is still bounded by
+   withTimeout: on a bad signal this must fail, never hang.
+   (The Sales tracker in /accounts/ hit this for real on 11 Dec 2026 - 1,017
+   sales in its window, 17 of them invisible, including two Goddard loads.) */
+const PAGE_ROWS = 1000;
+async function fetchAllRows(build, ms){
+  const out = [];
+  for (let from = 0; ; from += PAGE_ROWS){
+    const {data, error} = await withTimeout(
+      build().range(from, from + PAGE_ROWS - 1), ms || 10000);
+    if (error) throw error;
+    const batch = data || [];
+    out.push(...batch);
+    if (batch.length < PAGE_ROWS) return out;
+  }
+}
+
 async function loadSales(){
   try{
-    const {data,error}=await withTimeout(sb.from('sales')
+    const data=await fetchAllRows(()=>sb.from('sales')
       // created_at is here for the NEW pill, and ONLY for that. It is when
       // the order was typed, which is not sale_date (the day of the sale) and
       // not delivery_date (the day it goes out) - an order logged late on
@@ -1396,8 +1417,10 @@ async function loadSales(){
       .select('id,customer,customer_id,location,litres,fuel_type,sale_date,delivery_date,status,delivered_at,notes,rep_name,created_at')
       .gte('sale_date',daysAgoLocalISO(60))
       .neq('status','cancelled')
-      .order('delivery_date',{ascending:true}), 10000);
-    if(error) throw error;
+      // id breaks ties: paging by offset over a column with repeats can
+      // otherwise show the same row twice and skip another entirely.
+      .order('delivery_date',{ascending:true})
+      .order('id',{ascending:true}), 10000);
     SALES=data||[];
     try{localStorage.setItem('ops_sales',JSON.stringify(SALES));}catch(e){}
     setLive(true);
@@ -4212,7 +4235,7 @@ function flash(id){
    worker was serving the sales app in place of this one. Shown on the sign-in
    screen as well as in the bar, because that is where you are standing when
    you are trying to work out whether you have the new version. */
-const OPS_BUILD = 'Build v5 \u00b7 10 Dec 2026 (new-order alerts)';
+const OPS_BUILD = 'Build v6 \u00b7 11 Dec 2026 (board pages past the 1000-row cap)';
 ['build', 'auth-build'].forEach(id => {
   const el = document.getElementById(id);
   if (el) el.textContent = OPS_BUILD;

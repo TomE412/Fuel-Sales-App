@@ -838,7 +838,7 @@ let allSales = [];
 // Bump this on every release. It shows in the More tab, so when a rep
 // reports a problem you can ask what it says and know instantly whether
 // they are on the current build or a stale cached one.
-const APP_VERSION = 'v31 — 10 Dec 2026 (ops told about new orders)';
+const APP_VERSION = 'v32 — 11 Dec 2026 (no sale can be hidden by the 1000-row cap)';
 
 let curFuel = 'Diesel';
 let curTerm = 'COD';
@@ -4006,7 +4006,12 @@ function updateLastSyncedLine() {
             REPS = repProfiles.map(p => p.full_name);
           } else {
             // Fallback: derive from distinct rep_name values already in sales
-            const { data: salesReps } = await sb.from('sales').select('rep_name');
+            // Newest first. This one is deliberately NOT paged - it only
+            // fills a dropdown, and it is capped at 1000 rows, so take the
+            // most recent 1000 rather than an arbitrary set that could miss
+            // a rep who is selling right now.
+            const { data: salesReps } = await sb.from('sales')
+              .select('rep_name').order('id', { ascending: false });
             REPS = [...new Set((salesReps||[]).map(s => s.rep_name).filter(Boolean))].sort();
           }
         } catch(e) {
@@ -4128,9 +4133,22 @@ async function generateReport() {
 
       if (error) throw error;
 
-      const { data: allCustomers } = await sb
-        .from('sales')
-        .select('customer');
+      /* Paged: this is every sale ever recorded, far past the 1000-row cap
+         PostgREST applies without saying so, and a truncated list silently
+         miscounts which customers are new this month. */
+      const PAGE_ROWS = 1000;
+      const allCustomers = [];
+      for (let from = 0; ; from += PAGE_ROWS) {
+        const { data, error: pErr } = await withTimeout(sb
+          .from('sales')
+          .select('customer')
+          .order('id', { ascending: true })
+          .range(from, from + PAGE_ROWS - 1), 10000);
+        if (pErr) throw pErr;
+        const batch = data || [];
+        allCustomers.push(...batch);
+        if (batch.length < PAGE_ROWS) break;
+      }
 
       reportData = {
         month: startDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
