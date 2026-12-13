@@ -26,18 +26,26 @@ const HELPERS = `
   // than the client itself.
   window.stubSb = function(){
     sb.from = function(table){
-        const q = { table: table, gte: {}, cols: null };
+        const q = { table: table, gte: {}, cols: null, range: null };
         const api = {
           select: function(c){ q.cols = c; return api; },
           gte: function(col, val){ q.gte[col] = val; return api; },
           order: function(){ return api; },
           limit: function(){ return api; },
           eq: function(){ return api; },
+          // range() is HONOURED, not just swallowed. The server caps a
+          // response at 1000 rows and says nothing about it, so a stub that
+          // always hands back everything would let a paging bug through -
+          // which is exactly how the Sales tracker came to hide 17 sales.
+          range: function(from, to){ q.range = [from, to]; return api; },
           then: function(res, rej){
             window.__calls.push(JSON.parse(JSON.stringify(q)));
             let rows = rowsFor(table).slice();
             // The stub applies the updated_at filter the way the server would.
             if (q.gte.updated_at) rows = rows.filter(r => r.updated_at >= q.gte.updated_at);
+            // ...and the row cap, the same way: a page, never more than 1000.
+            if (q.range) rows = rows.slice(q.range[0], Math.min(q.range[1] + 1, q.range[0] + 1000));
+            else rows = rows.slice(0, 1000);
             return Promise.resolve({ data: rows, error: null }).then(res, rej);
           }
         };

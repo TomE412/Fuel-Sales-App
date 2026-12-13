@@ -225,8 +225,15 @@ test.describe('ops planner — new-order notifications', () => {
     expect(sw, 'the click handler needs a scope-relative fallback url')
       .toMatch(/data\.url\) \|\| '\.\/'/);
     // A cache name that did not move means phones keep the old worker, and
-    // the old worker has no push handler at all.
-    expect(sw).toContain("const CACHE = 'ops-planner-v16'");
+    // the old worker has no push handler at all. Pinned as a FLOOR, not an
+    // exact value: push arrived in v16, so anything below that is a rollback
+    // past the build that added it, while a later bump is normal and must not
+    // fail this test.
+    const cache = sw.match(/const CACHE = 'ops-planner-v(\d+)'/);
+    expect(cache, 'no cache name found in the ops worker').not.toBeNull();
+    expect(Number(cache[1]),
+      'the ops cache name must never go back below the build that added push')
+      .toBeGreaterThanOrEqual(16);
   });
 
   test('the rep app announces a new order, and only a new order', async () => {
