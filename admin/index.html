@@ -44,6 +44,10 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--f
 .auth-sub{font-size:13px;color:var(--gray-text);margin-bottom:20px;}
 .field{margin-bottom:12px;}
 .field label{font-size:11px;font-weight:700;color:var(--gray-text);display:block;margin-bottom:4px;text-transform:uppercase;letter-spacing:0.05em;}
+/* .field label wins over .tba-row on specificity (0-1-1 beats 0-1-0), so
+   every tick box inside a field came out stacked and SHOUTING IN CAPITALS.
+   .rt-row already had this fix; .tba-row never did. */
+.field label.tba-row{display:flex;align-items:center;gap:8px;margin-bottom:0;text-transform:none;letter-spacing:0;}
 .field input{width:100%;padding:11px 12px;background:var(--gray-light);border:1.5px solid var(--gray-border);border-radius:8px;color:var(--text);font-family:var(--font);font-size:14px;outline:none;}
 .field input:focus{border-color:var(--red);background:#fff;}
 .btn-primary{width:100%;padding:13px;background:var(--red);color:#fff;border:none;border-radius:8px;font-family:var(--font);font-size:14px;font-weight:700;cursor:pointer;margin-top:4px;}
@@ -846,6 +850,10 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 
 #sec-sales .field{margin-bottom:14px;}
 #sec-sales .field label{font-size:12px;font-weight:600;color:#5a5a57;display:block;margin-bottom:5px;text-transform:uppercase;letter-spacing:0.05em;}
+/* .field label wins over .tba-row on specificity (0-1-1 beats 0-1-0), so
+   every tick box inside a field came out stacked and SHOUTING IN CAPITALS.
+   .rt-row already had this fix; .tba-row never did. */
+#sec-sales .field label.tba-row{display:flex;align-items:center;gap:8px;margin-bottom:0;text-transform:none;letter-spacing:0;}
 #sec-sales .field label.rt-row{display:flex;align-items:center;gap:8px;margin-bottom:0;text-transform:none;letter-spacing:0;font-size:13px;}
 #sec-sales .field input{width:100%;padding:13px 14px;background:var(--gray-light);border:1.5px solid var(--gray-border);border-radius:8px;color:var(--text);font-family:var(--font);font-size:15px;outline:none;transition:border-color 0.15s;}
 #sec-sales .tba-row{display:flex;align-items:center;gap:8px;margin-top:8px;cursor:pointer;text-transform:none;letter-spacing:0;font-weight:500;}
@@ -2321,7 +2329,7 @@ font-family:var(--mono);margin-bottom:5px;}
                 <span class="tba-txt">Special price granted by supply</span>
               </label>
               <div id="cost-panel" style="margin-top:7px;"></div>
-          <div id="cost-warn" style="display:none;margin-top:7px;padding:9px 12px;background:var(--red-light);border:1px solid var(--red);border-left-width:4px;border-radius:8px;font-size:12.5px;font-weight:700;color:var(--red);line-height:1.45;">&#9888; Mike Alarm, your cost price is higher than your sell price!</div>
+          <div id="cost-warn" style="display:none;margin-top:7px;padding:10px 12px;background:var(--red-light);border:1px solid var(--red);border-left-width:4px;border-radius:8px;font-size:12.5px;line-height:1.45;color:var(--red);"></div>
             </div>
             <div class="field">
               <label>Fuel type</label>
@@ -9521,7 +9529,7 @@ const SalesApp = (() => {
   let sb; // set by init()
 
   let allSales = [];
-  const APP_VERSION = 'v23 — 14 Dec 2026 (Supply page: cost of the day, with an off switch)';
+  const APP_VERSION = 'v24 — 14 Dec 2026 (Mike Alarm acknowledged; tick boxes no longer SHOUT)';
 
   let curFuel = 'Diesel';
   let curTerm = 'COD';
@@ -10222,6 +10230,11 @@ const SalesApp = (() => {
     }
     // selectFuel above cleared any special, so restore this sale's own.
     if (sale.cost_special) { costSpecial = true; applyTodayCost(false); }
+    // This sale was already agreed and saved below cost. Re-interrogating
+    // the rep about a decision somebody already took is noise, so it opens
+    // acknowledged. Changing either figure clears it, as always.
+    belowCostAck = costOverPrice() ? belowCostKey() : '';
+    checkCostVsPrice();
     document.getElementById('s-cost').value = sale.cost_price != null ? sale.cost_price : '';
     checkCostVsPrice();
     document.getElementById('s-delivery').value = sale.delivery_date || '';
@@ -10332,15 +10345,16 @@ const SalesApp = (() => {
     // A sale below cost is allowed — sometimes it is a deliberate call — but it
     // has to be a decision, not a slip. This is the swapped-prices mistake that
     // reached invoicing once already.
-    if (costOverPrice()) {
+    if (costOverPrice() && !belowCostAcked()) {
       const c = parseFloat(document.getElementById('s-cost').value);
       const NL = String.fromCharCode(10);
-      if (!confirm('\u26A0 Mike Alarm, your cost price is higher than your sell price!' + NL + NL +
+      if (!confirm('\u26A0 Mike Alarm \u2014 your sell price is below cost.' + NL + NL +
           'Cost: $' + c.toFixed(3) + ' / litre' + NL +
           'Sell: $' + price.toFixed(3) + ' / litre' + NL + NL +
           'That is a loss of $' + ((c - price) * litres).toFixed(2) + ' on this load.' + NL + NL +
-          'Did you mix the two up? Press Cancel to go back and fix it,' + NL +
-          'or OK if this really is below cost.')) {
+          'If that is deliberate, tick "Yes, this is deliberate" on the form' + NL +
+          'and it will stop asking.' + NL + NL +
+          'Press Cancel to go back and check, or OK to record it.')) {
         return;
       }
     }
@@ -11259,9 +11273,60 @@ const SalesApp = (() => {
     return cost > price;
   }
 
+  /* Selling below cost is allowed - sometimes it is the only way to stay
+     competitive on a load - but it must be a decision rather than a slip.
+     The rep ticks it once and the save stops asking. The acknowledgement is
+     tied to the exact pair of figures it was given for, so nudging either
+     price afterwards puts the question back. That is the whole safeguard:
+     a swapped cost and sell price has never been acknowledged, because the
+     numbers it was acknowledged for were different ones. */
+  let belowCostAck = '';   // the "cost|price" the rep said was deliberate
+  
+  function belowCostKey(){
+    const c = (document.getElementById('s-cost').value || '').trim();
+    const p = (document.getElementById('s-price').value || '').trim();
+    return c + '|' + p;
+  }
+  
+  function belowCostAcked(){
+    return costOverPrice() && belowCostAck !== '' && belowCostAck === belowCostKey();
+  }
+  
+  function toggleBelowCost(e){
+    if (e) e.preventDefault();
+    belowCostAck = belowCostAcked() ? '' : belowCostKey();
+    checkCostVsPrice();
+  }
+  
   function checkCostVsPrice(){
     const box = document.getElementById('cost-warn');
-    if (box) box.style.display = costOverPrice() ? 'block' : 'none';
+    if (box) {
+      if (!costOverPrice()) {
+        box.style.display = 'none';
+      } else {
+        const c = parseFloat(document.getElementById('s-cost').value);
+        const p = parseFloat(document.getElementById('s-price').value);
+        const l = parseFloat(document.getElementById('s-litres').value);
+        const money = v => '$' + Math.abs(v).toLocaleString(undefined,
+          { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        let h = '<div style="font-weight:800;">&#9888; Mike Alarm &mdash; ' +
+                'selling below cost</div>' +
+                '<div style="font-weight:600;margin-top:3px;">Cost $' + c.toFixed(3) +
+                ' &middot; Sell $' + p.toFixed(3) + ' a litre</div>';
+        if (isFinite(l) && l > 0) {
+          h += '<div style="font-weight:800;margin-top:2px;">Loses ' +
+               money((c - p) * l) + ' on ' + l.toLocaleString() + ' litres</div>';
+        }
+        h += '<label class="tba-row" style="margin-top:9px;" ' +
+             'onclick="SalesApp.toggleBelowCost(event)">' +
+             '<span class="tba-box' + (belowCostAcked() ? ' on' : '') +
+             '" id="belowcost-box"></span>' +
+             '<span class="tba-txt" style="color:var(--red);">' +
+             'Yes, this is deliberate</span></label>';
+        box.innerHTML = h;
+        box.style.display = 'block';
+      }
+    }
     renderCostPanel();
   }
 
@@ -11274,7 +11339,11 @@ const SalesApp = (() => {
     // price was negotiated for one product, so changing the product drops it
     // rather than quietly carrying it across.
     costSpecial = false;
+    belowCostAck = '';     // a new product is a new decision
     applyTodayCost(true);
+    // ...and the notice has to be redrawn, or the tick stays on screen
+    // looking acknowledged when it no longer is.
+    checkCostVsPrice();
   }
 
   function fuelBtnId(fuelType) {
@@ -11853,7 +11922,7 @@ const SalesApp = (() => {
     renderSales, renderDash, loadSales,
     toggleTBA, clearCustomerMatch, clearLocationMatch,
     acPick, acPickNew, locAcPick, locAcPickNew,
-    selectFuel, checkCostVsPrice, renderCostPanel, applyTodayCost, loadFuelCosts, toggleSpecial, selTerm, recordSale, cancelEdit, openSaleForEdit, markDelivered,
+    selectFuel, checkCostVsPrice, renderCostPanel, applyTodayCost, loadFuelCosts, toggleSpecial, toggleBelowCost, selTerm, recordSale, cancelEdit, openSaleForEdit, markDelivered,
     cancelSale, uncancelSale, deleteSaleForever,
     toggleRoundTrip, openRouteLink, closeRouteLink, saveRouteLink, clearRouteLink, setCalcLegs,
     showTab, calNav, showCalDay,

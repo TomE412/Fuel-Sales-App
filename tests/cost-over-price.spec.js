@@ -8,11 +8,28 @@ for (const app of ['/', '/admin/']) {
     await page.goto(app);
     await page.waitForTimeout(2400);
 
+    // The strip exists but is EMPTY until a below-cost pair is typed - it is
+    // filled with the actual figures now, not a fixed sentence.
     expect(await page.locator('#cost-warn').count(), 'warning strip missing').toBe(1);
-    const txt = await page.locator('#cost-warn').textContent();
-    console.log(app + ' message: ' + txt.trim());
-    expect(txt).toContain('Mike Alarm');
-    expect(txt).toContain('cost price is higher than your sell price');
+    const atRest = await page.locator('#cost-warn').textContent();
+    console.log(app + ' at rest: ' + JSON.stringify(atRest.trim()));
+    expect(atRest.trim()).toBe('');
+
+    const filled = await page.evaluate(() => {
+      const scope = (typeof SalesApp !== 'undefined') ? SalesApp : window;
+      document.getElementById('s-cost').value = '1.750';
+      document.getElementById('s-price').value = '1.200';
+      document.getElementById('s-litres').value = '40000';
+      scope.checkCostVsPrice();
+      return document.getElementById('cost-warn').textContent.replace(/\s+/g,' ').trim();
+    });
+    console.log(app + ' message: ' + filled);
+    expect(filled).toContain('Mike Alarm');
+    expect(filled).toContain('selling below cost');
+    expect(filled).toContain('$1.750');
+    expect(filled).toContain('$1.200');
+    expect(filled).toContain('22,000.00');          // (1.75 - 1.20) x 40,000
+    expect(filled).toContain('Yes, this is deliberate');
 
     const out = await page.evaluate(() => {
       const scope = (typeof SalesApp !== 'undefined') ? SalesApp : window;
