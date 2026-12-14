@@ -2643,6 +2643,15 @@ font-family:var(--mono);margin-bottom:5px;}
 
           <div id="sup-rows"></div>
 
+          <!-- Paraffin in particular goes weeks without a sale. Nobody
+               should have to invent a number for it to get past this page. -->
+          <div style="margin-top:11px;font-size:12px;color:var(--gray-text);line-height:1.5;">
+            Leave a fuel <strong>blank</strong> if you do not know it or are not
+            selling it &mdash; nothing is published for that one and the reps
+            carry on typing their own cost for it. Only the boxes you fill in
+            go out.
+          </div>
+
           <div style="margin-top:16px;">
             <label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">Note for accounts <span style="font-weight:400;color:var(--gray-text);">&mdash; optional, reps never see this</span></label>
             <input type="text" id="sup-note" maxlength="120" placeholder="e.g. Zuva uplift, Msasa depot"
@@ -12098,7 +12107,7 @@ const SupplyApp = (() => {
         '<div style="display:flex;align-items:center;gap:6px;">' +
           '<span style="font-size:15px;font-weight:700;color:var(--gray-text);">$</span>' +
           '<input type="number" id="sup-' + f.key.toLowerCase() + '" value="' + val + '"' +
-            ' inputmode="decimal" step="0.001" min="0" max="5" placeholder="0.000"' +
+            ' inputmode="decimal" step="0.001" min="0" max="5" placeholder="&mdash;"' +
             ' style="width:112px;padding:10px 12px;border:1.5px solid ' +
             (bad ? 'var(--red)' : 'var(--gray-border)') + ';border-radius:9px;' +
             'font-size:15px;font-weight:700;font-family:inherit;text-align:right;' +

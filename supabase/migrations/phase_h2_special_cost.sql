@@ -14,8 +14,9 @@
 --
 -- There is deliberately NO column for who granted it. Only one person grants
 -- pricing, so a name box on the rep's form would be a box that always says
--- the same thing. The Supply page lists every special instead, which is where
--- that one person can check them.
+-- the same thing. The special is granted by message or word of mouth and
+-- does not have to be recorded anywhere else; the flag on the sale and the
+-- star in the Accounts tracker are the whole of it.
 --
 -- HOW TO RUN: Supabase dashboard -> SQL Editor -> New query -> paste -> Run.
 -- Safe to re-run. Existing sales are untouched: they get false and null,
