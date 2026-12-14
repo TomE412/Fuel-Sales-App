@@ -892,7 +892,7 @@ async function fetchData(){
        The second sort key matters: paging by offset over a column with ties
        (and nulls) can repeat or skip rows between pages, so id breaks ties. */
     const data = await perfFetchAll(()=>sb.from('sales')
-      .select('id,sale_date,delivery_date,payment_due,payment_term,customer,location,litres,price_per_litre,cost_price,price_tba,fuel_type,rep_name,status,paid,invoiced,notes,delivered_at,cost_check_at,cost_check_by,round_trip,route_url,route_url_at,route_url_by,distance_km')
+      .select('id,sale_date,delivery_date,payment_due,payment_term,customer,location,litres,price_per_litre,cost_price,price_tba,fuel_type,rep_name,status,paid,invoiced,notes,delivered_at,cost_check_at,cost_check_by,cost_special,round_trip,route_url,route_url_at,route_url_by,distance_km')
       .gte('sale_date',localISO(fromDate))
       .order('payment_due',{ascending:true})
       .order('id',{ascending:true}));
@@ -911,6 +911,10 @@ async function fetchData(){
       cost:(s.cost_price===null||s.cost_price===undefined||s.cost_price==='')?null:parseFloat(s.cost_price),
       costCheckAt:s.cost_check_at||null,
       costCheckBy:s.cost_check_by||null,
+      // A special price granted by supply over the phone (phase_h2). Marked
+      // in the Cost/L column so a negotiated load is never mistaken for the
+      // published cost of the day.
+      costSpecial:!!s.cost_special,
       roundTrip:s.round_trip===true,
       routeUrl:s.route_url||'',
       routeBy:s.route_url_by||'',
@@ -1124,11 +1128,15 @@ function renderTracker(){
     const costKnown = s.cost !== null && s.cost !== undefined && !isNaN(s.cost) && s.cost > 0;
     const belowCost = isBelowCost(s);
     const needsCheck = needsCostCheck(s);
-    const costCell = !costKnown
+    const specialMark = s.costSpecial
+      ? '<span style="color:#B8860B;font-weight:800;margin-left:4px;" ' +
+        'title="Special price granted by supply, not the published cost of the day">&#9733;</span>'
+      : '';
+    const costCell = (!costKnown
       ? '<span style="color:var(--gray-text);" title="No cost price recorded">&mdash;</span>'
       : (needsCheck
           ? '<span style="color:var(--red);font-weight:800;">' + money2(s.cost) + '</span>'
-          : money2(s.cost));
+          : money2(s.cost))) + specialMark;
     const lossPill = needsCheck
       ? '<span class="tpill" style="background:var(--red);color:#fff;font-weight:800;" ' +
         'title="Sale price is below cost price">&#9888; BELOW COST</span>' +

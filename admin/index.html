@@ -2299,7 +2299,7 @@ font-family:var(--mono);margin-bottom:5px;}
             <div class="field-row">
               <div class="field">
                 <label>Litres</label>
-                <input type="number" id="s-litres" placeholder="e.g. 5000" inputmode="decimal">
+                <input type="number" id="s-litres" placeholder="e.g. 5000" inputmode="decimal" oninput="SalesApp.renderCostPanel()">
               </div>
               <div class="field">
                 <label>Price / litre ($)</label>
@@ -2311,8 +2311,16 @@ font-family:var(--mono);margin-bottom:5px;}
               </div>
             </div>
             <div class="field">
-              <label>Cost price / litre ($) <span style="font-weight:400;color:var(--gray-text);">— optional, office use</span></label>
+              <label>Cost price / litre ($) <span style="font-weight:400;color:var(--gray-text);">— from supply</span></label>
               <input type="number" id="s-cost" placeholder="Leave blank if not known" inputmode="decimal" step="0.001" oninput="SalesApp.checkCostVsPrice()">
+              <!-- Hidden until supply has published a cost: with nothing published
+                   there is nothing to make an exception to. Same component as the
+                   Price TBA tick above, deliberately. -->
+              <label class="tba-row" id="special-row" style="display:none;" onclick="SalesApp.toggleSpecial(event)">
+                <span class="tba-box" id="special-box"></span>
+                <span class="tba-txt">Special price granted by supply</span>
+              </label>
+              <div id="cost-panel" style="margin-top:7px;"></div>
           <div id="cost-warn" style="display:none;margin-top:7px;padding:9px 12px;background:var(--red-light);border:1px solid var(--red);border-left-width:4px;border-radius:8px;font-size:12.5px;font-weight:700;color:var(--red);line-height:1.45;">&#9888; Mike Alarm, your cost price is higher than your sell price!</div>
             </div>
             <div class="field">
@@ -2597,6 +2605,64 @@ font-family:var(--mono);margin-bottom:5px;}
       </div>
     </div>
 
+    <!-- ===== SUPPLY: THE COST PRICE OF THE DAY =====
+         Published once a morning by whoever runs supply. Every rep's app
+         reads it and stamps it onto each sale as that sale is logged, which
+         is what makes the gross profit figures worth looking at. Before this
+         the cost was a box on the rep's own form: one rep filled it in on
+         55-65% of orders and everybody else on 0-3%.
+         See supabase/migrations/phase_h1_fuel_costs.sql. -->
+    <div class="admin-section" id="sec-supply">
+      <div class="panel" style="margin-bottom:14px;">
+        <div class="ph">
+          <div class="ph-title">&#128739;&#65039; Cost price of the day</div>
+          <div id="sup-date" style="margin-left:auto;font-size:12px;color:var(--gray-text);"></div>
+        </div>
+        <div style="padding:16px;">
+          <div style="font-size:12.5px;color:var(--gray-text);line-height:1.5;margin-bottom:14px;">
+            Live in every rep's app the moment you publish, and it stays in
+            force for up to seven days if nothing new is published. Sales
+            already logged keep the cost they were saved with &mdash;
+            publishing again never rewrites what has already gone through.
+          </div>
+
+          <!-- The holiday switch. Unticked, nothing reaches the reps and they
+               type their own cost, exactly as the app worked before any of
+               this existed. For when the person who sets the price is away
+               and nobody is picking it up. -->
+          <label id="sup-switch" style="display:flex;align-items:center;gap:11px;
+                 cursor:pointer;padding:12px 14px;border:1px solid var(--gray-border);
+                 border-radius:10px;margin-bottom:16px;">
+            <input type="checkbox" id="sup-on" checked
+                   onchange="SupplyApp.setPublishing(this.checked)"
+                   style="width:18px;height:18px;accent-color:#1D9E75;cursor:pointer;flex:none;">
+            <span style="font-size:13.5px;font-weight:700;">Publish the cost to every rep's app</span>
+            <span id="sup-on-note" style="margin-left:auto;font-size:11.5px;
+                  color:var(--gray-text);text-align:right;"></span>
+          </label>
+
+          <div id="sup-rows"></div>
+
+          <div style="margin-top:16px;">
+            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">Note for accounts <span style="font-weight:400;color:var(--gray-text);">&mdash; optional, reps never see this</span></label>
+            <input type="text" id="sup-note" maxlength="120" placeholder="e.g. Zuva uplift, Msasa depot"
+                   style="width:100%;padding:11px 13px;border:1.5px solid var(--gray-border);border-radius:9px;font-size:14px;font-family:inherit;box-sizing:border-box;">
+          </div>
+
+          <button class="gen-btn" id="sup-publish" onclick="SupplyApp.publish()"
+                  style="width:100%;margin-top:16px;padding:14px;font-size:14.5px;font-weight:700;">
+            Publish to all reps
+          </button>
+          <div id="sup-msg" style="margin-top:12px;font-size:12.5px;line-height:1.5;"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="ph"><div class="ph-title">&#128197; Last 14 days</div></div>
+        <div id="sup-history" style="overflow-x:auto;"></div>
+      </div>
+    </div>
+
     <!-- ===== PEOPLE AND ACCESS =====
          Only ever rendered for whoever holds profiles.can_manage_users. The
          tab itself is not built for anybody else (see renderNav), and the
@@ -2806,6 +2872,10 @@ const SECTIONS = [
   { key:'accounts',   label:'💰 Accounts',   roles:['admin','accounts'] },
   { key:'logistics',  label:'🚛 Logistics',  roles:['admin','ops'] },
   { key:'sales',      label:'⛽ Sales',       roles:['admin','rep'] },
+  // Supply publishes the cost price of the day (phase_h1_fuel_costs.sql).
+  // Administrators only: the person who runs supply is set up as one, which
+  // does NOT give them the People page — that is a separate flag.
+  { key:'supply',     label:'🛢️ Supply',      roles:['admin'] },
   // Gated on profiles.can_manage_users, not on a role: there are three
   // administrators and only one user administrator. `flag` is checked in
   // renderNav alongside roles.
@@ -2934,10 +3004,12 @@ async function enterWithProfile(user){
   if(SECTIONS.find(s=>s.key==='overview').roles.includes(myRole)) OverviewApp.init(sb);
   if(SECTIONS.find(s=>s.key==='accounts').roles.includes(myRole)) AccountsApp.init(sb);
   if(SECTIONS.find(s=>s.key==='logistics').roles.includes(myRole)) LogisticsApp.init(sb);
+  if(SECTIONS.find(s=>s.key==='supply').roles.includes(myRole)) SupplyApp.init(sb);
   if(canManageUsers) PeopleApp.init(sb);
   if(SECTIONS.find(s=>s.key==='sales').roles.includes(myRole)){
     SalesApp.init(sb);
     await SalesApp.loadUser(user, false); // no PIN needed — we just authenticated live
+    SalesApp.loadFuelCosts();             // the cost of the day, for the margin figure
   }
   if(myRole === 'admin' || myRole === 'accounts'){
     // Plain <select> dropdowns rather than <input type="month"> - that
@@ -5199,7 +5271,7 @@ const AccountsApp = (() => {
          11 Dec 2026. id breaks ties so offset paging cannot repeat or skip a
          row between pages. */
       const data = await perfFetchAll(()=>sb.from('sales')
-        .select('id,sale_date,delivery_date,payment_due,payment_term,customer,location,litres,price_per_litre,cost_price,price_tba,fuel_type,rep_name,status,paid,notes,delivered_at,cost_check_at,cost_check_by,round_trip,route_url,route_url_at,route_url_by,distance_km')
+        .select('id,sale_date,delivery_date,payment_due,payment_term,customer,location,litres,price_per_litre,cost_price,price_tba,fuel_type,rep_name,status,paid,notes,delivered_at,cost_check_at,cost_check_by,cost_special,round_trip,route_url,route_url_at,route_url_by,distance_km')
         .gte('sale_date',localISO(fromDate))
         .order('payment_due',{ascending:true})
         .order('id',{ascending:true}));
@@ -5218,6 +5290,10 @@ const AccountsApp = (() => {
       cost:(s.cost_price===null||s.cost_price===undefined||s.cost_price==='')?null:parseFloat(s.cost_price),
       costCheckAt:s.cost_check_at||null,
       costCheckBy:s.cost_check_by||null,
+      // A special price granted by supply over the phone (phase_h2). Marked
+      // in the Cost/L column so a negotiated load is never mistaken for the
+      // published cost of the day.
+      costSpecial:!!s.cost_special,
       roundTrip:s.round_trip===true,
       routeUrl:s.route_url||'',
       routeBy:s.route_url_by||'',
@@ -5402,11 +5478,15 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
     const costKnown = s.cost !== null && s.cost !== undefined && !isNaN(s.cost) && s.cost > 0;
     const belowCost = isBelowCost(s);
     const needsCheck = needsCostCheck(s);
-    const costCell = !costKnown
+    const specialMark = s.costSpecial
+      ? '<span style="color:#B8860B;font-weight:800;margin-left:4px;" ' +
+        'title="Special price granted by supply, not the published cost of the day">&#9733;</span>'
+      : '';
+    const costCell = (!costKnown
       ? '<span style="color:var(--gray-text);" title="No cost price recorded">&mdash;</span>'
       : (needsCheck
           ? '<span style="color:var(--red);font-weight:800;">' + money2(s.cost) + '</span>'
-          : money2(s.cost));
+          : money2(s.cost))) + specialMark;
     const lossPill = needsCheck
       ? '<span class="tpill" style="background:var(--red);color:#fff;font-weight:800;" ' +
         'title="Sale price is below cost price">&#9888; BELOW COST</span>' +
@@ -9432,7 +9512,7 @@ const SalesApp = (() => {
   let sb; // set by init()
 
   let allSales = [];
-  const APP_VERSION = 'v22 — 11 Dec 2026 (no sale can be hidden by the 1000-row cap)';
+  const APP_VERSION = 'v23 — 14 Dec 2026 (Supply page: cost of the day, with an off switch)';
 
   let curFuel = 'Diesel';
   let curTerm = 'COD';
@@ -10131,6 +10211,8 @@ const SalesApp = (() => {
       if (priceTBA) toggleTBA();
       priceField.value = sale.price_per_litre || '';
     }
+    // selectFuel above cleared any special, so restore this sale's own.
+    if (sale.cost_special) { costSpecial = true; applyTodayCost(false); }
     document.getElementById('s-cost').value = sale.cost_price != null ? sale.cost_price : '';
     checkCostVsPrice();
     document.getElementById('s-delivery').value = sale.delivery_date || '';
@@ -10211,6 +10293,7 @@ const SalesApp = (() => {
     const costRaw = document.getElementById('s-cost').value;
     const costPrice = costRaw === '' ? null : parseFloat(costRaw);
 
+
     if (!date || !customer || !litres || (!price && !priceTBA)) {
       alert(priceTBA
         ? 'Please fill in date, customer and litres.'
@@ -10227,6 +10310,15 @@ const SalesApp = (() => {
 
     if (litres <= 0 || litres > 40000) { alert('Litres must be between 1 and 40,000.'); return; }
     if (!priceTBA && (price < 1.00 || price > 3.00)) { alert('Price per litre must be between $1.00 and $3.00.'); return; }
+
+    // Ticked "special price" but left the box empty. Nothing to record.
+    if (costSpecial) {
+      const sc = parseFloat(document.getElementById('s-cost').value);
+      if (!isFinite(sc) || sc <= 0) {
+        alert('Enter the special price you were given, or untick the box to use the published cost.');
+        return;
+      }
+    }
 
     // A sale below cost is allowed — sometimes it is a deliberate call — but it
     // has to be a decision, not a slip. This is the swapped-prices mistake that
@@ -10273,7 +10365,7 @@ const SalesApp = (() => {
       fuel_type: curFuel,
       litres,
       price_per_litre: priceTBA ? 0 : price,
-      cost_price: costPrice,
+      cost_price: costPrice, cost_special: costSpecial,
       price_tba: priceTBA,
       delivery_date: delivery || null,
       payment_term: termLabel,
@@ -10300,7 +10392,7 @@ const SalesApp = (() => {
             // when the customer is unchanged and re-pointed when it is.
             customer, customer_id: selectedCustomerId,
             sale_date: date, location, fuel_type: curFuel, litres,
-            price_per_litre: priceTBA ? 0 : price, cost_price: costPrice, price_tba: priceTBA,
+            price_per_litre: priceTBA ? 0 : price, cost_price: costPrice, cost_special: costSpecial, price_tba: priceTBA,
             delivery_date: delivery || null, payment_term: termLabel, payment_due: paymentDue,
             paid: curTerm === 'COD', notes, round_trip: roundTrip, ...routeFields(), distance_km: distanceKm
           }).eq('id', editingSaleId).select('id'),
@@ -10326,7 +10418,7 @@ const SalesApp = (() => {
       if (item) {
         item.payload = {
           ...item.payload, sale_date: date, customer, customer_id: selectedCustomerId, location,
-          fuel_type: curFuel, litres, price_per_litre: priceTBA ? 0 : price, cost_price: costPrice,
+          fuel_type: curFuel, litres, price_per_litre: priceTBA ? 0 : price, cost_price: costPrice, cost_special: costSpecial,
           price_tba: priceTBA, delivery_date: delivery || null, payment_term: termLabel,
           payment_due: paymentDue, paid: curTerm === 'COD', notes, round_trip: roundTrip, ...routeFields(),
           distance_km: distanceKm
@@ -10905,6 +10997,246 @@ const SalesApp = (() => {
   // opinion when the rep has actually typed one, and when a real sell price
   // exists to compare against — a Price TBA sale has no price yet, so there
   // is nothing to be wrong about.
+  /* =================== COST OF THE DAY (published by supply) ===================
+     Supply publishes a cost per fuel on the admin app's Supply page. This
+     fills in the cost box that was already on this form, and shows the
+     margin under it.
+
+     Nothing new appears on the form. The cost box is the same box; it just
+     arrives filled and locked. The tick box under it is the same component as
+     "Price TBA" above, because an exception should look like the exceptions
+     this form already has.
+
+     Five rules this code follows:
+
+     1. A published cost CARRIES FORWARD for up to seven days. Fuel in the
+        tank does not become unknown overnight, and supply does not re-publish
+        an unchanged figure every morning. But a cost that is not today's is
+        always LABELLED with the day it came from, so a rep can see at a
+        glance that it is being carried over rather than freshly set. After
+        seven days it stops: a figure older than that is a guess, and a guess
+        stamped on a sale is worse than no cost at all, because it looks
+        right in every report afterwards.
+
+     2. Costs are keyed by date, so a BACK-DATED sale takes the cost that
+        applied on the date on the form, not today's.
+
+     3. Supply can SWITCH PUBLISHING OFF (one tick box on the Supply page).
+        Then no cost reaches this form at all and the box is simply typeable,
+        exactly as the app worked before any of this existed. That is what
+        happens when the person who sets the price goes away and nobody is
+        picking it up.
+
+     4. The costs and the switch are both CACHED in localStorage, so a rep on
+        a dead signal in Shamva still gets the right cost. Cache-first,
+        network-after, same shape as the customer list.
+
+     5. A special price is flagged (cost_special), so it can never be read
+        back as the published cost. */
+  // This file has localISO but no todayISO. Never toISOString: Harare is
+  // UTC+2, so before 02:00 it reads back as yesterday.
+  function todayISO() { return costYMD(new Date()); }
+  // Its own date formatter, so this module depends on nothing outside it.
+  // Never toISOString for a DATE: Harare is UTC+2, so before 02:00 it
+  // reads back as yesterday.
+  function costYMD(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
+           '-' + String(d.getDate()).padStart(2, '0');
+  }
+  const COST_REACH_DAYS = 7;  // how many days a published cost still applies for
+  let FUEL_COSTS = {};        // 'YYYY-MM-DD|Diesel' -> { cost_per_litre, set_by, set_at }
+  let COSTS_ON = true;        // false once supply switches publishing off
+  let costSpecial = false;    // true once the rep has ticked "special price"
+
+  async function loadFuelCosts() {
+    // --- cache first, so the form is usable before any of this answers ---
+    try {
+      const cached = JSON.parse(localStorage.getItem('fuel_costs') || 'null');
+      if (cached && typeof cached === 'object') FUEL_COSTS = cached;
+    } catch (e) {}
+    try {
+      const on = localStorage.getItem('fuel_costs_on');
+      if (on !== null) COSTS_ON = on === '1';
+    } catch (e) {}
+    applyTodayCost(true);
+
+    // --- then refresh, if there is a signal ---
+    try {
+      // Reach back far enough that a sale back-dated a week can still find a
+      // cost up to seven days before ITSELF.
+      const from = new Date();
+      from.setDate(from.getDate() - (COST_REACH_DAYS * 2));
+      const { data, error } = await withTimeout(
+        sb.from('fuel_costs')
+          .select('cost_date,fuel_type,cost_per_litre,set_by,set_at')
+          .gte('cost_date', costYMD(from)),
+        8000
+      );
+      if (error) throw error;
+      const next = {};
+      (data || []).forEach(r => { next[r.cost_date + '|' + r.fuel_type] = r; });
+      FUEL_COSTS = next;
+      try { localStorage.setItem('fuel_costs', JSON.stringify(FUEL_COSTS)); } catch (e) {}
+    } catch (e) {
+      console.log('Cost of the day: using cached (offline):', e.message);
+    }
+
+    try {
+      const { data, error } = await withTimeout(
+        sb.from('supply_settings').select('publishing').eq('id', 1).maybeSingle(),
+        8000
+      );
+      if (error) throw error;
+      if (data) {
+        COSTS_ON = data.publishing !== false;
+        try { localStorage.setItem('fuel_costs_on', COSTS_ON ? '1' : '0'); } catch (e) {}
+      }
+    } catch (e) {
+      console.log('Supply switch: using cached (offline):', e.message);
+    }
+
+    applyTodayCost(true);
+  }
+
+  // "Fri 12 Dec" - for saying which day a carried-over cost came from.
+  function costDayLabel(iso) {
+    const d = new Date(iso + 'T12:00:00');   // midday: no zone or DST slip
+    if (isNaN(d)) return iso;
+    return ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getDay()] + ' ' +
+           d.getDate() + ' ' +
+           ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()];
+  }
+
+  // The cost that applies to the date on the form and the fuel selected.
+  // Walks back day by day, newest first, and stops at COST_REACH_DAYS.
+  // Returns { row, costDate, daysBack } or null.
+  function costForSale() {
+    if (!COSTS_ON) return null;                 // supply has switched it off
+    const el = document.getElementById('s-date');
+    const d = (el && el.value) || todayISO();
+    const fuel = curFuel || 'Diesel';
+    const start = new Date(d + 'T12:00:00');
+    if (isNaN(start)) return null;
+    for (let back = 0; back <= COST_REACH_DAYS; back++) {
+      const probe = new Date(start);
+      probe.setDate(probe.getDate() - back);
+      const key = costYMD(probe);
+      const row = FUEL_COSTS[key + '|' + fuel];
+      if (row) return { row: row, costDate: key, daysBack: back };
+    }
+    return null;
+  }
+
+  // overwrite=false is for opening an existing sale: that sale keeps the cost
+  // it was saved with, whatever has been published since.
+  function applyTodayCost(overwrite) {
+    const hit = costForSale();
+    const input = document.getElementById('s-cost');
+    const row2 = document.getElementById('special-row');
+    const box = document.getElementById('special-box');
+    if (!input) return;
+
+    if (row2) row2.style.display = hit ? '' : 'none';
+    if (box) box.classList.toggle('on', costSpecial);
+
+    // A locked box is one holding a figure that came from supply, not one
+    // the rep typed. Worth knowing before we change it.
+    const wasPublished = input.readOnly;
+
+    if (hit && !costSpecial) {
+      if (overwrite) input.value = Number(hit.row.cost_per_litre).toFixed(3);
+      input.readOnly = true;
+      input.style.opacity = '0.75';
+    } else {
+      // Switching to a fuel or a date with no published cost must not leave
+      // the last one sitting in the box, or a diesel cost ends up on a
+      // petrol sale and nothing on screen says so.
+      if (overwrite && wasPublished && !costSpecial) input.value = '';
+      input.readOnly = false;
+      input.style.opacity = '';
+    }
+    renderCostPanel();
+  }
+
+  // Supply sometimes grants a better price on one load over the phone. Ticking
+  // this unlocks the cost box so the rep can type it, and marks the sale so it
+  // is never read back as the published cost. Same shape as toggleTBA above.
+  function toggleSpecial(e) {
+    if (e) e.preventDefault();
+    costSpecial = !costSpecial;
+    const input = document.getElementById('s-cost');
+    const hit = costForSale();
+    if (costSpecial) {
+      // Start from the published figure so only the difference gets typed.
+      if (hit && !input.value) input.value = Number(hit.row.cost_per_litre).toFixed(3);
+      applyTodayCost(false);
+      input.focus();
+      input.select();
+    } else {
+      input.value = '';
+      applyTodayCost(true);          // puts the published cost back
+    }
+  }
+
+  // What the sale is actually costed at right now, special or not.
+  function effectiveCost() {
+    const typed = parseFloat(document.getElementById('s-cost').value);
+    if (isFinite(typed) && typed > 0) return typed;
+    const hit = costForSale();
+    return hit && !costSpecial ? Number(hit.row.cost_per_litre) : null;
+  }
+
+  // Three lines of plain text under the box. Deliberately not a card: this is
+  // a running total, not a thing to look at.
+  function renderCostPanel() {
+    const panel = document.getElementById('cost-panel');
+    if (!panel) return;
+
+    const hit = costForSale();
+    const cost = effectiveCost();
+    if (cost == null) { panel.innerHTML = ''; return; }
+
+    const litres = parseFloat(document.getElementById('s-litres').value);
+    const price = parseFloat(document.getElementById('s-price').value);
+    const when = hit && hit.row.set_at ? new Date(hit.row.set_at) : null;
+    const stamp = when && !isNaN(when)
+      ? String(when.getHours()).padStart(2, '0') + ':' + String(when.getMinutes()).padStart(2, '0')
+      : '';
+    // A cost that is not today's always says which day it came from. Never
+    // let a carried-over figure pass itself off as freshly set.
+    const carried = !!hit && hit.daysBack > 0;
+
+    const line = (k, v, col) =>
+      '<div style="display:flex;justify-content:space-between;gap:10px;margin-top:3px;">' +
+      '<span>' + k + '</span><span style="font-variant-numeric:tabular-nums;font-weight:700;' +
+      (col ? 'color:' + col + ';' : '') + '">' + v + '</span></div>';
+
+    let html = costSpecial
+      ? line('Special price', '$' + cost.toFixed(3) + ' / L', '#B8860B') +
+        (hit ? line('Supply published' + (carried ? ' ' + costDayLabel(hit.costDate) : ''),
+                    '$' + Number(hit.row.cost_per_litre).toFixed(3) + ' / L') : '')
+      : (carried
+          ? line('Cost from ' + costDayLabel(hit.costDate), '$' + cost.toFixed(3) + ' / L')
+          : line('Cost today', '$' + cost.toFixed(3) + ' / L' +
+                 (stamp ? '  (supply, ' + stamp + ')' : '')));
+
+    if (!priceTBA && isFinite(price) && price > 0) {
+      const perL = price - cost;
+      const good = perL >= 0;
+      const col = good ? '#1D9E75' : 'var(--red)';
+      html += line('Margin',
+        (good ? '' : '\u2212') + Math.abs(perL * 100).toFixed(1) + 'c / litre', col);
+      if (isFinite(litres) && litres > 0) {
+        html += line(good ? 'This load' : 'This load LOSES',
+          '$' + Math.abs(perL * litres).toLocaleString(undefined,
+            { minimumFractionDigits: 2, maximumFractionDigits: 2 }), col);
+      }
+    }
+
+    panel.innerHTML = '<div style="font-size:11.5px;color:var(--text3);line-height:1.35;">' +
+      html + '</div>';
+  }
+
   function costOverPrice(){
     if (priceTBA) return false;
     const costEl = document.getElementById('s-cost');
@@ -10921,12 +11253,19 @@ const SalesApp = (() => {
   function checkCostVsPrice(){
     const box = document.getElementById('cost-warn');
     if (box) box.style.display = costOverPrice() ? 'block' : 'none';
+    renderCostPanel();
   }
 
   function selectFuel(val, btn) {
     curFuel = val;
     document.querySelectorAll('#fuel-diesel,#fuel-petrol,#fuel-paraffin').forEach(b => b.classList.remove('selected'));
     btn.classList.add('selected');
+    // Each fuel has its own published cost, so the figure on screen follows
+    // the button. Both form-clearing paths end by calling this. A special
+    // price was negotiated for one product, so changing the product drops it
+    // rather than quietly carrying it across.
+    costSpecial = false;
+    applyTodayCost(true);
   }
 
   function fuelBtnId(fuelType) {
@@ -11505,7 +11844,7 @@ const SalesApp = (() => {
     renderSales, renderDash, loadSales,
     toggleTBA, clearCustomerMatch, clearLocationMatch,
     acPick, acPickNew, locAcPick, locAcPickNew,
-    selectFuel, checkCostVsPrice, selTerm, recordSale, cancelEdit, openSaleForEdit, markDelivered,
+    selectFuel, checkCostVsPrice, renderCostPanel, applyTodayCost, loadFuelCosts, toggleSpecial, selTerm, recordSale, cancelEdit, openSaleForEdit, markDelivered,
     cancelSale, uncancelSale, deleteSaleForever,
     toggleRoundTrip, openRouteLink, closeRouteLink, saveRouteLink, clearRouteLink, setCalcLegs,
     showTab, calNav, showCalDay,
@@ -11528,6 +11867,500 @@ const SalesApp = (() => {
    manage-users Edge Function. If that function is not deployed, this page
    still lists everyone and still changes access - it just cannot show an
    email or set a password, and says so rather than looking broken. */
+/* ===================== SUPPLY — THE COST PRICE OF THE DAY =====================
+   One person in supply publishes a cost per fuel each morning. Every app
+   reads it and COPIES it onto each sale as that sale is saved.
+
+   Four things to know before changing any of this:
+
+   1. The cost is copied onto the sale, never joined to it at report time.
+      A sale agreed this morning keeps this morning's cost for good. Joining
+      it later would silently rewrite every past gross profit figure the
+      moment a new cost was published, and nobody would be told.
+
+   2. Publishing twice in one day UPDATES that day's row rather than adding
+      a second one (unique on cost_date + fuel_type). There is never a
+      question of which figure was live.
+
+   3. Nothing here deletes. A published cost is a record of what the
+      business was told that day; it can be corrected, not erased.
+
+   4. The warning about a fuel with no cost is the important part of this
+      screen. A missing cost is not an error anybody sees - the sale saves
+      perfectly happily with cost_price null and then quietly sits outside
+      every gross profit figure. Saying so here is the only chance to catch
+      it on the day. */
+const SupplyApp = (() => {
+  let sb = null;
+  let costs = {};          // fuel -> today's published row, if any
+  let history = [];        // last 14 days, newest first
+  let usage = {};          // 'YYYY-MM-DD|Fuel' -> how many sales carry a cost
+  let uncosted = {};       // 'YYYY-MM-DD|Fuel' -> how many sales carry NO cost
+  let publishing = true;   // false = reps type their own, nothing goes out
+  let busy = false;
+
+  // Must match COST_REACH_DAYS in the rep app and in SalesApp above. If the
+  // two ever disagree, this page shows Niel something the reps are not
+  // actually running on, which is worse than showing nothing.
+  const REACH_DAYS = 7;
+
+  const FUELS = [
+    { key: 'Diesel',   icon: '\u26FD' },
+    { key: 'Petrol',   icon: '\uD83D\uDD34' },
+    { key: 'Paraffin', icon: '\uD83D\uDFE1' }
+  ];
+
+  // Never toISOString: Harare is UTC+2, so before 02:00 it returns
+  // yesterday's date and the cost would be published against the wrong day.
+  function dISO(d){
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
+           '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function todayLocal(){ return dISO(new Date()); }
+
+  function esc(v){
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function prettyDate(iso){
+    const p = String(iso || '').split('-');
+    if(p.length !== 3) return iso || '';
+    const d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    const days = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+    const mons = ['January','February','March','April','May','June','July',
+                  'August','September','October','November','December'];
+    return days[d.getDay()] + ' ' + d.getDate() + ' ' + mons[d.getMonth()] + ' ' + d.getFullYear();
+  }
+  function shortDate(iso){
+    const p = String(iso || '').split('-');
+    if(p.length !== 3) return iso || '';
+    const d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    const days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+    return days[d.getDay()] + ' ' + p[2] + '/' + p[1];
+  }
+  function hhmm(ts){
+    const d = new Date(ts);
+    if(isNaN(d)) return '';
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+  function money(n){ return Number(n).toFixed(3); }
+
+  // "Diesel, Petrol and Paraffin", not "Diesel and Petrol and Paraffin".
+  function listOf(arr, conj){
+    if(arr.length <= 1) return arr.join('');
+    return arr.slice(0, -1).join(', ') + ' ' + conj + ' ' + arr[arr.length - 1];
+  }
+
+  async function init(client){
+    sb = client;
+    const dateEl = document.getElementById('sup-date');
+    if(dateEl) dateEl.textContent = prettyDate(todayLocal());
+    await load();
+  }
+
+  async function load(){
+    const from = new Date();
+    from.setDate(from.getDate() - 13);
+    const msg = document.getElementById('sup-msg');
+
+    try{
+      const { data, error } = await withTimeout(
+        sb.from('fuel_costs')
+          .select('cost_date,fuel_type,cost_per_litre,note,set_by,set_at')
+          .gte('cost_date', dISO(from))
+          .order('cost_date', { ascending: false }),
+        8000
+      );
+      if(error) throw error;
+      history = data || [];
+    }catch(e){
+      history = [];
+      if(msg) msg.innerHTML = '<span style="color:var(--red);font-weight:700;">' +
+        'Could not read the published costs: ' + esc(e.message || e) + '</span>';
+    }
+
+    const t = todayLocal();
+    costs = {};
+    history.forEach(r => { if(r.cost_date === t) costs[r.fuel_type] = r; });
+
+    // How many sales each day's cost is actually carrying. The only honest
+    // answer to "did publishing it late this morning cost us anything?".
+    usage = {};
+    uncosted = {};
+    try{
+      const { data } = await withTimeout(
+        sb.from('sales').select('sale_date,fuel_type,cost_price,status')
+          .gte('sale_date', dISO(from))
+          .order('id', { ascending: true }),
+        8000
+      );
+      (data || []).forEach(r => {
+        if(r.status === 'cancelled') return;
+        const k = r.sale_date + '|' + (r.fuel_type || 'Diesel');
+        if(r.cost_price == null) uncosted[k] = (uncosted[k] || 0) + 1;
+        else                     usage[k]    = (usage[k]    || 0) + 1;
+      });
+    }catch(e){ /* a count is nice to have, never worth failing the page over */ }
+
+    // Is publishing on at all? Read it last; if it cannot be read, leave the
+    // page showing whatever it showed before rather than guessing.
+    try{
+      const { data, error } = await withTimeout(
+        sb.from('supply_settings').select('publishing').eq('id', 1).maybeSingle(),
+        8000
+      );
+      if(error) throw error;
+      if(data) publishing = data.publishing !== false;
+    }catch(e){ /* keep the last known state */ }
+
+    const noteToday = FUELS.map(f => costs[f.key] && costs[f.key].note).filter(Boolean)[0] || '';
+    const noteEl = document.getElementById('sup-note');
+    if(noteEl && !noteEl.value) noteEl.value = noteToday;
+
+    render();
+    renderHistory();
+  }
+
+  // What the reps are ACTUALLY running on for a fuel with nothing set today:
+  // the most recent published cost within reach. Mirrors costForSale() in
+  // the rep app exactly, so this page can never claim something different.
+  function carriedFor(fuel){
+    const t = todayLocal();
+    for(let back = 1; back <= REACH_DAYS; back++){
+      const d = new Date(t + 'T12:00:00');
+      d.setDate(d.getDate() - back);
+      const key = dISO(d);
+      const row = history.find(h => h.cost_date === key && h.fuel_type === fuel);
+      if(row) return { row: row, costDate: key, daysBack: back };
+    }
+    return null;
+  }
+
+  function render(){
+    const rowsEl = document.getElementById('sup-rows');
+    if(!rowsEl) return;
+
+    // The switch itself.
+    const onBox = document.getElementById('sup-on');
+    if(onBox) onBox.checked = publishing;
+    const onNote = document.getElementById('sup-on-note');
+    if(onNote) onNote.innerHTML = publishing
+      ? 'On &mdash; reps get the cost below'
+      : '<span style="color:var(--red);font-weight:700;">Off &mdash; every rep is ' +
+        'typing their own cost</span>';
+    const sw = document.getElementById('sup-switch');
+    if(sw) sw.style.background = publishing ? '' : 'var(--red-light)';
+    const pubBtn = document.getElementById('sup-publish');
+    if(pubBtn){
+      pubBtn.disabled = !publishing;
+      pubBtn.style.opacity = publishing ? '' : '0.45';
+      pubBtn.style.cursor = publishing ? '' : 'not-allowed';
+    }
+
+    // Worked out once, up here, because the row treatment and the message
+    // below it must never contradict each other. A fuel is only "wrong"
+    // if litres have already gone out today with no cost on them.
+    const t = todayLocal();
+    // A fuel is only wrong if litres have gone out today with NO cost at
+    // all - which, now that a cost carries forward for a week, means there
+    // was nothing within reach either.
+    const isBleeding = k => !costs[k] && (uncosted[t + '|' + k] || 0) > 0;
+
+    rowsEl.innerHTML = FUELS.map(f => {
+      const row = costs[f.key];
+      const carried = row ? null : carriedFor(f.key);
+      const val = row ? money(row.cost_per_litre)
+                      : (carried ? money(carried.row.cost_per_litre) : '');
+      const bad = publishing && isBleeding(f.key);
+      let when;
+      if(!publishing){
+        when = '<span style="color:var(--gray-text);">not being published</span>';
+      } else if(row){
+        when = 'set ' + hhmm(row.set_at) + ' by ' + esc(row.set_by || 'the office');
+      } else if(carried){
+        when = '<span style="color:var(--gray-text);">still running on ' +
+               shortDate(carried.costDate) + '&rsquo;s cost' +
+               (carried.daysBack >= REACH_DAYS
+                 ? ' &mdash; <span style="color:var(--red);font-weight:700;">' +
+                   'last day it applies</span>'
+                 : '') + '</span>';
+      } else if(bad){
+        when = '<span style="color:var(--red);font-weight:700;">' +
+               uncosted[t + '|' + f.key] + ' sold today with no cost</span>';
+      } else {
+        when = '<span style="color:var(--gray-text);">not set today</span>';
+      }
+      return '<div style="display:flex;align-items:center;gap:12px;padding:11px 0;' +
+             'border-bottom:1px solid var(--gray-border);flex-wrap:wrap;">' +
+        '<div style="min-width:118px;font-size:14.5px;font-weight:700;display:flex;align-items:center;gap:8px;">' +
+          '<span style="font-size:17px;">' + f.icon + '</span>' + f.key + '</div>' +
+        '<div style="display:flex;align-items:center;gap:6px;">' +
+          '<span style="font-size:15px;font-weight:700;color:var(--gray-text);">$</span>' +
+          '<input type="number" id="sup-' + f.key.toLowerCase() + '" value="' + val + '"' +
+            ' inputmode="decimal" step="0.001" min="0" max="5" placeholder="0.000"' +
+            ' style="width:112px;padding:10px 12px;border:1.5px solid ' +
+            (bad ? 'var(--red)' : 'var(--gray-border)') + ';border-radius:9px;' +
+            'font-size:15px;font-weight:700;font-family:inherit;text-align:right;' +
+            (publishing ? '' : 'opacity:0.4;') + '"' +
+            (publishing ? '' : ' disabled') + '>' +
+          '<span style="font-size:12.5px;color:var(--gray-text);">/ litre</span>' +
+        '</div>' +
+        '<div style="margin-left:auto;font-size:11.5px;color:var(--gray-text);">' + when + '</div>' +
+      '</div>';
+    }).join('');
+
+    // Only ever raise the alarm about a fuel that is ACTUALLY being sold.
+    // Shouting every morning about a Paraffin cost, on a day nobody sold a
+    // drop of Paraffin, is the fastest way to teach somebody to ignore the
+    // box. So: red only where a sale has already been logged today with no
+    // cost on it (that is real money leaving the gross profit figure now);
+    // a quiet grey line for anything else that is simply unset.
+    const missing  = FUELS.filter(f => !costs[f.key]).map(f => f.key);
+    const carried  = missing.filter(k => carriedFor(k));
+    const bleeding = missing.filter(isBleeding);
+    const quiet    = missing.filter(k => bleeding.indexOf(k) === -1 && carried.indexOf(k) === -1);
+    const msg = document.getElementById('sup-msg');
+    if(msg && !msg.dataset.sticky){
+      if(!publishing){
+        msg.innerHTML = '<div style="padding:11px 13px;background:var(--red-light);' +
+          'border:1px solid var(--red);border-left-width:4px;border-radius:9px;' +
+          'color:var(--red);font-weight:700;">Publishing is off. Every rep is ' +
+          'typing their own cost, and gross profit is only as good as what ' +
+          'they type. Tick the box above when you are back to publishing.</div>';
+      } else if(bleeding.length){
+        const cnt = bleeding.reduce((a, k) => a + (uncosted[t + '|' + k] || 0), 0);
+        msg.innerHTML = '<div style="padding:11px 13px;background:var(--red-light);' +
+          'border:1px solid var(--red);border-left-width:4px;border-radius:9px;' +
+          'color:var(--red);font-weight:700;">&#9888; ' + cnt + ' ' +
+          (cnt === 1 ? 'sale has' : 'sales have') + ' been logged today on ' +
+          listOf(bleeding, 'and') + ' with no cost. Publish the ' +
+          listOf(bleeding, 'and').toLowerCase() + ' cost and they pick it up ' +
+          'automatically &mdash; leave it and they stay out of every gross ' +
+          'profit figure.</div>';
+      } else if(!missing.length){
+        msg.innerHTML = '<div style="padding:11px 13px;background:#E8F7F1;' +
+          'border:1px solid #1D9E75;border-left-width:4px;border-radius:9px;' +
+          'color:#15724F;font-weight:700;">&#10003; All three fuels have a ' +
+          'cost published for today.</div>';
+      } else {
+        const bits = [];
+        if(carried.length) bits.push(listOf(carried, 'and') + ' ' +
+          (carried.length > 1 ? 'are' : 'is') + ' running on the last cost ' +
+          'published, which still applies.');
+        if(quiet.length) bits.push(listOf(quiet, 'and') + ' ' +
+          (quiet.length > 1 ? 'have' : 'has') + ' no cost in force, and ' +
+          (quiet.length > 1 ? 'none have' : 'nothing has') + ' been sold ' +
+          'today either.');
+        msg.innerHTML = '<div style="padding:11px 13px;font-size:12.5px;' +
+          'color:var(--gray-text);line-height:1.5;">' + bits.join(' ') +
+          ' Publish a new figure whenever it moves.</div>';
+      }
+    }
+  }
+
+  function renderHistory(){
+    const el = document.getElementById('sup-history');
+    if(!el) return;
+
+    const byDate = {};
+    history.forEach(r => {
+      byDate[r.cost_date] = byDate[r.cost_date] || {};
+      byDate[r.cost_date][r.fuel_type] = r;
+    });
+    const dates = Object.keys(byDate).sort().reverse();
+    if(!dates.length){
+      el.innerHTML = '<div style="padding:16px;font-size:12.5px;color:var(--gray-text);">' +
+        'Nothing published yet. The first cost you publish will appear here.</div>';
+      return;
+    }
+
+    const head = '<tr>' +
+      '<th style="text-align:left;padding:9px 14px;">Date</th>' +
+      FUELS.map(f => '<th style="text-align:right;padding:9px 10px;">' + f.key + '</th>').join('') +
+      '<th style="text-align:left;padding:9px 14px;">Set by</th>' +
+      '<th style="text-align:right;padding:9px 14px;">Sales on it</th></tr>';
+
+    const body = dates.map(d => {
+      const day = byDate[d];
+      const setBy = FUELS.map(f => day[f.key] && day[f.key].set_by).filter(Boolean)[0] || '';
+      const sales = FUELS.reduce((t, f) => t + (usage[d + '|' + f.key] || 0), 0);
+      return '<tr style="border-top:1px solid var(--gray-border);">' +
+        '<td style="padding:9px 14px;font-weight:600;">' + shortDate(d) + '</td>' +
+        FUELS.map(f => '<td style="text-align:right;padding:9px 10px;font-variant-numeric:tabular-nums;">' +
+          (day[f.key] ? money(day[f.key].cost_per_litre)
+                      : '<span style="color:var(--gray-text);">&mdash;</span>') + '</td>').join('') +
+        '<td style="padding:9px 14px;color:var(--gray-text);">' + esc(setBy) + '</td>' +
+        '<td style="text-align:right;padding:9px 14px;font-variant-numeric:tabular-nums;">' + sales + '</td>' +
+      '</tr>';
+    }).join('');
+
+    el.innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:12.5px;min-width:520px;">' +
+      '<thead style="font-size:11px;text-transform:uppercase;letter-spacing:0.05em;' +
+      'color:var(--gray-text);background:#fafaf9;">' + head + '</thead>' +
+      '<tbody>' + body + '</tbody></table>';
+  }
+
+  // Turning this OFF stops a cost reaching any rep, which is the whole
+  // point when nobody is here to set one. It changes nothing that has
+  // already been saved: every sale keeps the cost it was logged with.
+  async function setPublishing(on){
+    const box = document.getElementById('sup-on');
+    const msg = document.getElementById('sup-msg');
+
+    if(!on && !confirm(
+      'Stop publishing the cost of the day?\n\n' +
+      'Every rep goes back to typing their own cost, and gross profit will ' +
+      'only be as good as what they type.\n\n' +
+      'Sales already logged are not affected.')){
+      if(box) box.checked = true;              // they changed their mind
+      return;
+    }
+
+    const was = publishing;
+    publishing = on;
+    delete msg.dataset.sticky;
+    render();                                   // move the page immediately
+
+    try{
+      const { error } = await withTimeout(
+        sb.from('supply_settings')
+          .update({ publishing: on, updated_at: new Date().toISOString(),
+                    updated_by: (currentProfile && currentProfile.full_name) || 'the office' })
+          .eq('id', 1),
+        8000
+      );
+      if(error) throw error;
+    }catch(e){
+      // Put the page back where it was. A switch that silently failed to
+      // save is the one thing worse than no switch.
+      publishing = was;
+      render();
+      msg.dataset.sticky = '1';
+      msg.innerHTML = '<span style="color:var(--red);font-weight:700;">' +
+        'Could not save that: ' + esc(e.message || e) + '. Nothing has changed ' +
+        '&mdash; try again.</span>';
+    }
+  }
+
+  async function publish(){
+    if(busy) return;
+    if(!publishing){
+      const m = document.getElementById('sup-msg');
+      m.dataset.sticky = '1';
+      m.innerHTML = '<span style="color:var(--red);font-weight:700;">' +
+        'Publishing is switched off. Tick the box above first.</span>';
+      return;
+    }
+    const msg = document.getElementById('sup-msg');
+    const btn = document.getElementById('sup-publish');
+    const note = (document.getElementById('sup-note').value || '').trim();
+
+    // Read what was typed and refuse anything that is not a fuel price
+    // BEFORE sending. The database refuses it too, but a rejection here can
+    // say which box is wrong; a database error cannot.
+    const rows = [];
+    for(const f of FUELS){
+      const el = document.getElementById('sup-' + f.key.toLowerCase());
+      const typed = (el.value || '').trim();
+      if(typed === '') continue;                   // blank = not publishing this one
+      const n = Number(typed);
+      if(!isFinite(n) || n <= 0 || n > 5){
+        msg.dataset.sticky = '1';
+        msg.innerHTML = '<span style="color:var(--red);font-weight:700;">' + esc(f.key) +
+          ' is ' + esc(typed) + ' a litre. That is not a fuel price &mdash; check for a ' +
+          'missing or extra decimal point.</span>';
+        el.focus();
+        return;
+      }
+      rows.push({ fuel: f.key, cost: n });
+    }
+    if(!rows.length){
+      msg.dataset.sticky = '1';
+      msg.innerHTML = '<span style="color:var(--red);font-weight:700;">' +
+        'Nothing to publish &mdash; all three boxes are empty.</span>';
+      return;
+    }
+
+    // A big jump from the last published cost is usually a typo, and a typo
+    // here lands on every sale of the day. Ask once rather than find out in
+    // the reports three weeks later.
+    const t = todayLocal();
+    const prev = {};
+    history.forEach(r => { if(r.cost_date < t && !prev[r.fuel_type]) prev[r.fuel_type] = r; });
+    const NL = String.fromCharCode(10);
+    for(const r of rows){
+      const was = prev[r.fuel] && Number(prev[r.fuel].cost_per_litre);
+      if(was && Math.abs(r.cost - was) / was > 0.25){
+        const dir = r.cost > was ? 'UP' : 'DOWN';
+        const pct = Math.round(Math.abs(r.cost - was) / was * 100);
+        if(!confirm('\u26A0 ' + r.fuel + ' is ' + dir + ' from ' + money(was) +
+            ' to ' + money(r.cost) + ' a litre.' + NL + NL +
+            'That is a ' + pct + '% move in one day.' + NL + NL +
+            'Press Cancel to check it, or OK if that is right.')) return;
+      }
+    }
+
+    busy = true;
+    btn.disabled = true;
+    btn.textContent = 'Publishing\u2026';
+    msg.dataset.sticky = '1';
+    msg.innerHTML = '<span style="color:var(--gray-text);">Publishing\u2026</span>';
+
+    let who = 'the office';
+    let whoId = null;
+    try{
+      const { data: { user } } = await sb.auth.getUser();
+      if(user){
+        whoId = user.id;
+        const { data: prof } = await sb.from('profiles').select('full_name')
+          .eq('id', user.id).maybeSingle();
+        who = (prof && prof.full_name) || user.email || who;
+      }
+    }catch(e){ /* a name is nice to have; it never blocks the publish */ }
+
+    const payload = rows.map(r => ({
+      cost_date: t,
+      fuel_type: r.fuel,
+      cost_per_litre: r.cost,
+      note: note || null,
+      set_by: who,
+      set_by_id: whoId,
+      set_at: new Date().toISOString()   // a stamp, not a user-facing date
+    }));
+
+    try{
+      const { error } = await withTimeout(
+        sb.from('fuel_costs').upsert(payload, { onConflict: 'cost_date,fuel_type' }),
+        8000
+      );
+      if(error) throw error;
+      delete msg.dataset.sticky;
+      await load();
+      msg.dataset.sticky = '1';
+      msg.innerHTML = '<div style="padding:11px 13px;background:#E8F7F1;border:1px solid #1D9E75;' +
+        'border-left-width:4px;border-radius:9px;color:#15724F;font-weight:700;">&#10003; Published. ' +
+        rows.map(r => r.fuel + ' ' + money(r.cost)).join('  &middot;  ') +
+        '. Every rep&rsquo;s app picks this up the next time it has signal.</div>';
+    }catch(e){
+      const m = String(e.message || e);
+      msg.innerHTML = '<span style="color:var(--red);font-weight:700;">NOT published.<br>' +
+        esc(m) + '</span>' +
+        (/row-level security|permission/i.test(m)
+          ? '<div style="margin-top:6px;color:var(--gray-text);font-weight:400;">' +
+            'The database refused this. Only an administrator may publish a cost &mdash; ' +
+            'check this login&rsquo;s role on the People page.</div>'
+          : '');
+    }finally{
+      busy = false;
+      btn.disabled = false;
+      btn.textContent = 'Publish to all reps';
+    }
+  }
+
+  return { init, publish, setPublishing, reload: load };
+})();
+
 const PeopleApp = (() => {
   let sb = null;
   let PEOPLE = [];

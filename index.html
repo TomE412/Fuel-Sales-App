@@ -498,7 +498,7 @@ border-radius:10px;font-family:inherit;font-size:14px;font-weight:700;cursor:poi
       <div class="field-row">
         <div class="field">
           <label>Litres</label>
-          <input type="number" id="s-litres" placeholder="e.g. 5000" inputmode="decimal">
+          <input type="number" id="s-litres" placeholder="e.g. 5000" inputmode="decimal" oninput="renderCostPanel()">
         </div>
         <div class="field">
           <label>Price / litre ($)</label>
@@ -510,8 +510,16 @@ border-radius:10px;font-family:inherit;font-size:14px;font-weight:700;cursor:poi
         </div>
       </div>
       <div class="field">
-        <label>Cost price / litre ($) <span style="font-weight:400;color:var(--text3);">— optional, office use</span></label>
+        <label>Cost price / litre ($) <span style="font-weight:400;color:var(--text3);">— from supply</span></label>
         <input type="number" id="s-cost" placeholder="Leave blank if not known" inputmode="decimal" step="0.001" oninput="checkCostVsPrice()">
+        <!-- Hidden until supply has published a cost: with nothing published
+             there is nothing to make an exception to. Same component as the
+             Price TBA tick above, deliberately. -->
+        <label class="tba-row" id="special-row" style="display:none;" onclick="toggleSpecial(event)">
+          <span class="tba-box" id="special-box"></span>
+          <span class="tba-txt">Special price granted by supply</span>
+        </label>
+        <div id="cost-panel" style="margin-top:7px;"></div>
           <div id="cost-warn" style="display:none;margin-top:7px;padding:9px 12px;background:var(--red-light);border:1px solid var(--red);border-left-width:4px;border-radius:8px;font-size:12.5px;font-weight:700;color:var(--red);line-height:1.45;">&#9888; Mike Alarm, your cost price is higher than your sell price!</div>
       </div>
       <div class="field">
@@ -838,7 +846,7 @@ let allSales = [];
 // Bump this on every release. It shows in the More tab, so when a rep
 // reports a problem you can ask what it says and know instantly whether
 // they are on the current build or a stale cached one.
-const APP_VERSION = 'v32 — 11 Dec 2026 (no sale can be hidden by the 1000-row cap)';
+const APP_VERSION = 'v33 — 14 Dec 2026 (cost of the day, carried forward 7 days)';
 
 let curFuel = 'Diesel';
 let curTerm = 'COD';
@@ -1250,6 +1258,7 @@ async function loadUser(user, showLock = false) {
   loadCustomerList();
   initLocationAutocomplete();
   loadPlaceList();
+  loadFuelCosts();
 
   if (showLock) {
     showLockScreen();
@@ -1956,6 +1965,8 @@ function fillSaleForm(sale) {
     if (priceTBA) toggleTBA();
     priceField.value = sale.price_per_litre || '';
   }
+  // selectFuel above cleared any special, so restore this sale's own.
+  if (sale.cost_special) { costSpecial = true; applyTodayCost(false); }
   document.getElementById('s-cost').value = sale.cost_price != null ? sale.cost_price : '';
   checkCostVsPrice();
   document.getElementById('s-delivery').value = sale.delivery_date || '';
@@ -2049,6 +2060,7 @@ async function recordSale() {
   const costRaw = document.getElementById('s-cost').value;
   const costPrice = costRaw === '' ? null : parseFloat(costRaw);
 
+
   if (!date || !customer || !litres || (!price && !priceTBA)) {
     alert(priceTBA
       ? 'Please fill in date, customer and litres.'
@@ -2073,6 +2085,15 @@ async function recordSale() {
   if (!priceTBA && (price < 1.00 || price > 3.00)) {
     alert('Price per litre must be between $1.00 and $3.00.');
     return;
+  }
+
+  // Ticked "special price" but left the box empty. Nothing to record.
+  if (costSpecial) {
+    const sc = parseFloat(document.getElementById('s-cost').value);
+    if (!isFinite(sc) || sc <= 0) {
+      alert('Enter the special price you were given, or untick the box to use the published cost.');
+      return;
+    }
   }
 
   // A sale below cost is allowed — sometimes it is a deliberate call — but it
@@ -2114,6 +2135,7 @@ async function recordSale() {
     litres,
     price_per_litre: priceTBA ? 0 : price,
     cost_price: costPrice,   // optional; null when the rep left it blank
+    cost_special: costSpecial,
     price_tba: priceTBA,
     delivery_date: delivery || null,
     payment_term: termLabel,
@@ -2156,6 +2178,7 @@ async function recordSale() {
           litres,
           price_per_litre: priceTBA ? 0 : price,
           cost_price: costPrice,
+          cost_special: costSpecial,
           price_tba: priceTBA,
           delivery_date: delivery || null,
           payment_term: termLabel,
@@ -2200,6 +2223,7 @@ async function recordSale() {
         litres,
         price_per_litre: priceTBA ? 0 : price,
         cost_price: costPrice,
+        cost_special: costSpecial,
         price_tba: priceTBA,
         delivery_date: delivery || null,
         payment_term: termLabel,
@@ -3731,6 +3755,243 @@ function showTab(id, btn) {
 // opinion when the rep has actually typed one, and when a real sell price
 // exists to compare against — a Price TBA sale has no price yet, so there
 // is nothing to be wrong about.
+/* =================== COST OF THE DAY (published by supply) ===================
+   Supply publishes a cost per fuel on the admin app's Supply page. This
+   fills in the cost box that was already on this form, and shows the
+   margin under it.
+
+   Nothing new appears on the form. The cost box is the same box; it just
+   arrives filled and locked. The tick box under it is the same component as
+   "Price TBA" above, because an exception should look like the exceptions
+   this form already has.
+
+   Five rules this code follows:
+
+   1. A published cost CARRIES FORWARD for up to seven days. Fuel in the
+      tank does not become unknown overnight, and supply does not re-publish
+      an unchanged figure every morning. But a cost that is not today's is
+      always LABELLED with the day it came from, so a rep can see at a
+      glance that it is being carried over rather than freshly set. After
+      seven days it stops: a figure older than that is a guess, and a guess
+      stamped on a sale is worse than no cost at all, because it looks
+      right in every report afterwards.
+
+   2. Costs are keyed by date, so a BACK-DATED sale takes the cost that
+      applied on the date on the form, not today's.
+
+   3. Supply can SWITCH PUBLISHING OFF (one tick box on the Supply page).
+      Then no cost reaches this form at all and the box is simply typeable,
+      exactly as the app worked before any of this existed. That is what
+      happens when the person who sets the price goes away and nobody is
+      picking it up.
+
+   4. The costs and the switch are both CACHED in localStorage, so a rep on
+      a dead signal in Shamva still gets the right cost. Cache-first,
+      network-after, same shape as the customer list.
+
+   5. A special price is flagged (cost_special), so it can never be read
+      back as the published cost. */
+// Its own date formatter, so this module depends on nothing outside it.
+// Never toISOString for a DATE: Harare is UTC+2, so before 02:00 it
+// reads back as yesterday.
+function costYMD(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
+         '-' + String(d.getDate()).padStart(2, '0');
+}
+const COST_REACH_DAYS = 7;  // how many days a published cost still applies for
+let FUEL_COSTS = {};        // 'YYYY-MM-DD|Diesel' -> { cost_per_litre, set_by, set_at }
+let COSTS_ON = true;        // false once supply switches publishing off
+let costSpecial = false;    // true once the rep has ticked "special price"
+
+async function loadFuelCosts() {
+  // --- cache first, so the form is usable before any of this answers ---
+  try {
+    const cached = JSON.parse(localStorage.getItem('fuel_costs') || 'null');
+    if (cached && typeof cached === 'object') FUEL_COSTS = cached;
+  } catch (e) {}
+  try {
+    const on = localStorage.getItem('fuel_costs_on');
+    if (on !== null) COSTS_ON = on === '1';
+  } catch (e) {}
+  applyTodayCost(true);
+
+  // --- then refresh, if there is a signal ---
+  try {
+    // Reach back far enough that a sale back-dated a week can still find a
+    // cost up to seven days before ITSELF.
+    const from = new Date();
+    from.setDate(from.getDate() - (COST_REACH_DAYS * 2));
+    const { data, error } = await withTimeout(
+      sb.from('fuel_costs')
+        .select('cost_date,fuel_type,cost_per_litre,set_by,set_at')
+        .gte('cost_date', costYMD(from)),
+      8000
+    );
+    if (error) throw error;
+    const next = {};
+    (data || []).forEach(r => { next[r.cost_date + '|' + r.fuel_type] = r; });
+    FUEL_COSTS = next;
+    try { localStorage.setItem('fuel_costs', JSON.stringify(FUEL_COSTS)); } catch (e) {}
+  } catch (e) {
+    console.log('Cost of the day: using cached (offline):', e.message);
+  }
+
+  try {
+    const { data, error } = await withTimeout(
+      sb.from('supply_settings').select('publishing').eq('id', 1).maybeSingle(),
+      8000
+    );
+    if (error) throw error;
+    if (data) {
+      COSTS_ON = data.publishing !== false;
+      try { localStorage.setItem('fuel_costs_on', COSTS_ON ? '1' : '0'); } catch (e) {}
+    }
+  } catch (e) {
+    console.log('Supply switch: using cached (offline):', e.message);
+  }
+
+  applyTodayCost(true);
+}
+
+// "Fri 12 Dec" - for saying which day a carried-over cost came from.
+function costDayLabel(iso) {
+  const d = new Date(iso + 'T12:00:00');   // midday: no zone or DST slip
+  if (isNaN(d)) return iso;
+  return ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getDay()] + ' ' +
+         d.getDate() + ' ' +
+         ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()];
+}
+
+// The cost that applies to the date on the form and the fuel selected.
+// Walks back day by day, newest first, and stops at COST_REACH_DAYS.
+// Returns { row, costDate, daysBack } or null.
+function costForSale() {
+  if (!COSTS_ON) return null;                 // supply has switched it off
+  const el = document.getElementById('s-date');
+  const d = (el && el.value) || todayISO();
+  const fuel = curFuel || 'Diesel';
+  const start = new Date(d + 'T12:00:00');
+  if (isNaN(start)) return null;
+  for (let back = 0; back <= COST_REACH_DAYS; back++) {
+    const probe = new Date(start);
+    probe.setDate(probe.getDate() - back);
+    const key = costYMD(probe);
+    const row = FUEL_COSTS[key + '|' + fuel];
+    if (row) return { row: row, costDate: key, daysBack: back };
+  }
+  return null;
+}
+
+// overwrite=false is for opening an existing sale: that sale keeps the cost
+// it was saved with, whatever has been published since.
+function applyTodayCost(overwrite) {
+  const hit = costForSale();
+  const input = document.getElementById('s-cost');
+  const row2 = document.getElementById('special-row');
+  const box = document.getElementById('special-box');
+  if (!input) return;
+
+  if (row2) row2.style.display = hit ? '' : 'none';
+  if (box) box.classList.toggle('on', costSpecial);
+
+  // A locked box is one holding a figure that came from supply, not one
+  // the rep typed. Worth knowing before we change it.
+  const wasPublished = input.readOnly;
+
+  if (hit && !costSpecial) {
+    if (overwrite) input.value = Number(hit.row.cost_per_litre).toFixed(3);
+    input.readOnly = true;
+    input.style.opacity = '0.75';
+  } else {
+    // Switching to a fuel or a date with no published cost must not leave
+    // the last one sitting in the box, or a diesel cost ends up on a
+    // petrol sale and nothing on screen says so.
+    if (overwrite && wasPublished && !costSpecial) input.value = '';
+    input.readOnly = false;
+    input.style.opacity = '';
+  }
+  renderCostPanel();
+}
+
+// Supply sometimes grants a better price on one load over the phone. Ticking
+// this unlocks the cost box so the rep can type it, and marks the sale so it
+// is never read back as the published cost. Same shape as toggleTBA above.
+function toggleSpecial(e) {
+  if (e) e.preventDefault();
+  costSpecial = !costSpecial;
+  const input = document.getElementById('s-cost');
+  const hit = costForSale();
+  if (costSpecial) {
+    // Start from the published figure so only the difference gets typed.
+    if (hit && !input.value) input.value = Number(hit.row.cost_per_litre).toFixed(3);
+    applyTodayCost(false);
+    input.focus();
+    input.select();
+  } else {
+    input.value = '';
+    applyTodayCost(true);          // puts the published cost back
+  }
+}
+
+// What the sale is actually costed at right now, special or not.
+function effectiveCost() {
+  const typed = parseFloat(document.getElementById('s-cost').value);
+  if (isFinite(typed) && typed > 0) return typed;
+  const hit = costForSale();
+  return hit && !costSpecial ? Number(hit.row.cost_per_litre) : null;
+}
+
+// Three lines of plain text under the box. Deliberately not a card: this is
+// a running total, not a thing to look at.
+function renderCostPanel() {
+  const panel = document.getElementById('cost-panel');
+  if (!panel) return;
+
+  const hit = costForSale();
+  const cost = effectiveCost();
+  if (cost == null) { panel.innerHTML = ''; return; }
+
+  const litres = parseFloat(document.getElementById('s-litres').value);
+  const price = parseFloat(document.getElementById('s-price').value);
+  const when = hit && hit.row.set_at ? new Date(hit.row.set_at) : null;
+  const stamp = when && !isNaN(when)
+    ? String(when.getHours()).padStart(2, '0') + ':' + String(when.getMinutes()).padStart(2, '0')
+    : '';
+  // A cost that is not today's always says which day it came from. Never
+  // let a carried-over figure pass itself off as freshly set.
+  const carried = !!hit && hit.daysBack > 0;
+
+  const line = (k, v, col) =>
+    '<div style="display:flex;justify-content:space-between;gap:10px;margin-top:3px;">' +
+    '<span>' + k + '</span><span style="font-variant-numeric:tabular-nums;font-weight:700;' +
+    (col ? 'color:' + col + ';' : '') + '">' + v + '</span></div>';
+
+  let html = costSpecial
+    ? line('Special price', '$' + cost.toFixed(3) + ' / L', '#B8860B') +
+      (hit ? line('Supply published' + (carried ? ' ' + costDayLabel(hit.costDate) : ''),
+                  '$' + Number(hit.row.cost_per_litre).toFixed(3) + ' / L') : '')
+    : (carried
+        ? line('Cost from ' + costDayLabel(hit.costDate), '$' + cost.toFixed(3) + ' / L')
+        : line('Cost today', '$' + cost.toFixed(3) + ' / L' +
+               (stamp ? '  (supply, ' + stamp + ')' : '')));
+
+  if (!priceTBA && isFinite(price) && price > 0) {
+    const perL = price - cost;
+    const good = perL >= 0;
+    const col = good ? '#1D9E75' : 'var(--red)';
+    html += line('Margin',
+      (good ? '' : '\u2212') + Math.abs(perL * 100).toFixed(1) + 'c / litre', col);
+    if (isFinite(litres) && litres > 0) {
+      html += line(good ? 'This load' : 'This load LOSES',
+        '$' + Math.abs(perL * litres).toLocaleString(undefined,
+          { minimumFractionDigits: 2, maximumFractionDigits: 2 }), col);
+    }
+  }
+
+  panel.innerHTML = '<div style="font-size:11.5px;color:var(--text3);line-height:1.35;">' +
+    html + '</div>';
+}
+
 function costOverPrice(){
   if (priceTBA) return false;
   const costEl = document.getElementById('s-cost');
@@ -3747,12 +4008,20 @@ function costOverPrice(){
 function checkCostVsPrice(){
   const box = document.getElementById('cost-warn');
   if (box) box.style.display = costOverPrice() ? 'block' : 'none';
+  renderCostPanel();
 }
 
 function selectFuel(val, btn) {
   curFuel = val;
   document.querySelectorAll('#fuel-diesel,#fuel-petrol,#fuel-paraffin').forEach(b => b.classList.remove('selected'));
   btn.classList.add('selected');
+  // Diesel, petrol and paraffin each have their own published cost, so the
+  // figure on screen has to follow the button. Both form-clearing paths end
+  // by calling this, which is what re-fills the cost for the next sale.
+  // A special price was negotiated for one product, so changing the product
+  // drops it rather than quietly carrying it across.
+  costSpecial = false;
+  if (typeof applyTodayCost === 'function') applyTodayCost(true);
 }
 
 function fuelBtnId(fuelType) {
@@ -4928,6 +5197,7 @@ function startupFromCache() {
     loadCustomerList();
     initLocationAutocomplete();
     loadPlaceList();
+    loadFuelCosts();
 
     // ONLY NOW, with the PIN screen already on screen, do we touch the
     // network — in the background, where a failure is harmless. This warms
