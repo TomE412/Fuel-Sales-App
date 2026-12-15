@@ -440,3 +440,7 @@ save says: "Could not save: relation \"public.alert_settings\" does not exist"
 [102/432] [chromium] › customer-report-admin.spec.js:63:3 › admin app — customer sales report › matching, totals and TBA behave the same as the standalone app
 [103/432] [chromium] › customer-report-admin.spec.js:109:3 › admin app — customer sales report › a real customer generates on screen with no console errors
 [104/432] [chromium] › customer-report.spec.js:43:3 › Accounts — customer sales report › the panel opens on By sales rep, with the old controls untouched
+[105/432] [chromium] › customer-report.spec.js:52:3 › Accounts — customer sales report › By customer switches panels and loads the picker list
+[106/432] [chromium] › customer-report.spec.js:68:3 › Accounts — customer sales report › it refuses to run without a customer, and rejects a name not in the list
+[107/432] [chromium] › customer-report.spec.js:82:3 › Accounts — customer sales report › a From month later than To is caught before any query runs
+[108/432] [chromium] › customer-report.spec.js:128:3 › Accounts — customer sales report › one pick catches every spelling, and nobody else is counted
