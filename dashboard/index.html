@@ -366,6 +366,29 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .alert-banner{position:fixed;top:70px;left:50%;transform:translateX(-50%);background:var(--red);color:#fff;border-radius:12px;padding:14px 28px;font-size:16px;font-weight:700;z-index:99;display:none;align-items:center;gap:12px;box-shadow:0 8px 40px rgba(212,24,10,0.5);border:2px solid #fff;white-space:nowrap;}
 .alert-banner.show{display:flex;animation:slideIn 0.4s ease;}
 /* ---- the settings sheet ---- */
+/* PIN LOCK. Same component as the sales app so it is the same thing to
+   learn: six digits, five tries, then a thirty second wait. On a screen
+   that stays signed in for months this is what stands between a passer-by
+   and the board. */
+.lock-screen{position:fixed;inset:0;background:var(--bg);z-index:300;display:none;
+  flex-direction:column;align-items:center;justify-content:center;padding:32px;}
+.lock-screen.active{display:flex;}
+.lock-logo{margin-bottom:22px;}
+.lock-title{font-size:21px;font-weight:700;margin-bottom:4px;text-align:center;}
+.lock-sub{font-size:13px;color:var(--gray-text);margin-bottom:26px;text-align:center;}
+.lock-dots{display:flex;justify-content:center;gap:14px;margin-bottom:26px;}
+.lock-dot{width:16px;height:16px;border-radius:50%;background:var(--gray-border);
+  transition:background 0.15s;}
+.lock-dot.filled{background:var(--red);}
+.lock-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;width:100%;max-width:280px;}
+.lock-key{padding:18px;border:1px solid var(--gray-border);border-radius:12px;font-size:22px;
+  font-weight:600;background:#fff;cursor:pointer;font-family:var(--mono);text-align:center;
+  transition:background 0.1s;}
+.lock-key:active{background:var(--gray-border);}
+.lock-err{color:var(--red);font-size:13px;text-align:center;margin-top:12px;min-height:20px;font-weight:500;}
+.lock-timer{color:var(--amber);font-size:13px;text-align:center;margin-top:8px;font-weight:600;}
+.lock-signout{margin-top:22px;background:none;border:none;color:var(--gray-text);
+  font-size:12.5px;font-family:inherit;text-decoration:underline;cursor:pointer;}
 .gearbtn{background:none;border:1px solid var(--gray-border);border-radius:8px;
 padding:5px 9px;font-size:13px;cursor:pointer;color:var(--gray-text);line-height:1;}
 .gearbtn:hover{border-color:var(--blue);color:var(--blue);}
@@ -427,6 +450,44 @@ input[type=range].vol{width:100%;accent-color:var(--red);}
   </div>
 </div>
 
+<!-- PIN LOCK. Sits above everything (z-index 300) so the board behind it
+     cannot be read while it is up. -->
+<div class="lock-screen" id="lock-screen">
+  <div class="lock-logo">
+    <svg width="150" height="58" viewBox="0 0 240 92" xmlns="http://www.w3.org/2000/svg">
+      <text x="2" y="52" font-family="Arial Black,Arial" font-weight="900" font-size="54" fill="#1a1a18">SKELSEE</text>
+      <rect x="2" y="58" width="236" height="30" rx="3" fill="#D4180A"/>
+      <text x="46" y="80" font-family="Arial Black,Arial" font-weight="900" font-size="22" fill="#fff" letter-spacing="3">TRADING</text>
+      <ellipse cx="22" cy="73" rx="9" ry="11" fill="#F5C400"/>
+      <polygon points="22,56 17,64 27,64" fill="#F5C400"/>
+    </svg>
+  </div>
+  <div class="lock-title">Overview</div>
+  <div class="lock-sub" id="lock-user">Enter your PIN to continue</div>
+  <div class="lock-dots">
+    <div class="lock-dot" id="ld0"></div><div class="lock-dot" id="ld1"></div>
+    <div class="lock-dot" id="ld2"></div><div class="lock-dot" id="ld3"></div>
+    <div class="lock-dot" id="ld4"></div><div class="lock-dot" id="ld5"></div>
+  </div>
+  <div class="lock-grid">
+    <button class="lock-key" onclick="lockKey('1')">1</button>
+    <button class="lock-key" onclick="lockKey('2')">2</button>
+    <button class="lock-key" onclick="lockKey('3')">3</button>
+    <button class="lock-key" onclick="lockKey('4')">4</button>
+    <button class="lock-key" onclick="lockKey('5')">5</button>
+    <button class="lock-key" onclick="lockKey('6')">6</button>
+    <button class="lock-key" onclick="lockKey('7')">7</button>
+    <button class="lock-key" onclick="lockKey('8')">8</button>
+    <button class="lock-key" onclick="lockKey('9')">9</button>
+    <button class="lock-key" onclick="lockKey('clr')" style="font-size:13px;color:var(--gray-text);">CLR</button>
+    <button class="lock-key" onclick="lockKey('0')">0</button>
+    <button class="lock-key" onclick="lockKey('del')">&#9003;</button>
+  </div>
+  <div class="lock-err" id="lock-err"></div>
+  <div class="lock-timer" id="lock-timer"></div>
+  <button class="lock-signout" onclick="signOutFromLock()">Sign in with email instead</button>
+</div>
+
 <!-- ALERT BANNER -->
 <div class="alert-banner" id="alert-banner">
   🛢 <span id="alert-text">New order received!</span>
@@ -470,6 +531,9 @@ input[type=range].vol{width:100%;accent-color:var(--red);}
         <span style="font-size:10px;color:var(--gray-text);">Synced: <span id="last-sync">&mdash;</span></span>
         <span class="sndpill" id="snd-warn">&#128266; Tap once for sound</span>
         <button class="gearbtn" onclick="openSettings()" title="Alert settings">&#9881;</button>
+        <!-- Kept AFTER the gear deliberately: several tests and a good deal of
+             muscle memory reach for the FIRST .gearbtn on the row. -->
+        <button class="gearbtn" id="lockbtn" onclick="lockNow()" title="Lock this screen">&#128274;</button>
       </div>
     </div>
   </div>
@@ -603,6 +667,121 @@ updateClock();
 // "en route", because the rep is shown who sent their load. Read from the
 // profile at sign-in: there is no name on screen to read it off.
 let DASH_WHO = null;
+let DASH_USER = null;          // the signed-in user, needed for the PIN key
+
+// ---- PIN LOCK ------------------------------------------------------------
+// Deliberately identical to the sales app: same default, same five tries,
+// same thirty second lockout, same per-user storage key.
+let lockBuf = '';
+let lockAttempts = 0;
+let lockTimerInterval = null;
+const DEFAULT_PIN = '123456';
+const MAX_ATTEMPTS = 5;
+const LOCKOUT_SECS = 30;
+
+function getPinKey(userId){ return 'pin_' + userId; }
+function getStoredPin(){
+  if(!DASH_USER) return DEFAULT_PIN;
+  return localStorage.getItem(getPinKey(DASH_USER.id)) || DEFAULT_PIN;
+}
+function seedPin(userId){
+  if(!localStorage.getItem(getPinKey(userId))){
+    localStorage.setItem(getPinKey(userId), DEFAULT_PIN);
+  }
+}
+
+function showLockScreen(){
+  document.getElementById('lock-screen').classList.add('active');
+  lockBuf = '';
+  updateLockDots();
+  document.getElementById('lock-err').textContent = '';
+  document.getElementById('lock-timer').textContent = '';
+  document.getElementById('lock-user').textContent =
+    DASH_WHO ? 'Enter ' + DASH_WHO.split(' ')[0] + '\u2019s PIN to continue'
+             : 'Enter your PIN to continue';
+  checkLockout();
+}
+function hideLockScreen(){
+  document.getElementById('lock-screen').classList.remove('active');
+}
+function updateLockDots(){
+  for(let i=0;i<6;i++){
+    document.getElementById('ld'+i).classList.toggle('filled', i < lockBuf.length);
+  }
+}
+function lockKey(k){
+  const lockedUntil = parseInt(localStorage.getItem('dash_lock_until')||'0');
+  if(Date.now() < lockedUntil) return;
+  if(k==='clr'){ lockBuf=''; updateLockDots(); document.getElementById('lock-err').textContent=''; return; }
+  if(k==='del'){ lockBuf = lockBuf.slice(0,-1); updateLockDots(); return; }
+  if(lockBuf.length >= 6) return;
+  lockBuf += k;
+  updateLockDots();
+  if(lockBuf.length === 6) setTimeout(checkLockPin, 100);
+}
+function checkLockPin(){
+  if(lockBuf === getStoredPin()){
+    lockAttempts = 0;
+    localStorage.removeItem('dash_lock_until');
+    localStorage.removeItem('dash_lock_attempts');
+    hideLockScreen();
+    fetchData();
+  } else {
+    lockAttempts++;
+    localStorage.setItem('dash_lock_attempts', lockAttempts);
+    lockBuf = '';
+    updateLockDots();
+    if(lockAttempts >= MAX_ATTEMPTS){
+      const until = Date.now() + LOCKOUT_SECS*1000;
+      localStorage.setItem('dash_lock_until', until);
+      localStorage.setItem('dash_lock_attempts', '0');
+      lockAttempts = 0;
+      startLockTimer(until);
+      document.getElementById('lock-err').textContent = '';
+    } else {
+      const remaining = MAX_ATTEMPTS - lockAttempts;
+      document.getElementById('lock-err').textContent =
+        'Incorrect PIN \u2014 ' + remaining + ' attempt' + (remaining!==1?'s':'') + ' remaining';
+    }
+  }
+}
+function startLockTimer(until){
+  if(lockTimerInterval) clearInterval(lockTimerInterval);
+  const timerEl = document.getElementById('lock-timer');
+  document.querySelectorAll('.lock-key').forEach(b=>b.style.opacity='0.4');
+  lockTimerInterval = setInterval(()=>{
+    const remaining = Math.ceil((until - Date.now())/1000);
+    if(remaining <= 0){
+      clearInterval(lockTimerInterval);
+      timerEl.textContent = '';
+      document.getElementById('lock-err').textContent = '';
+      document.querySelectorAll('.lock-key').forEach(b=>b.style.opacity='1');
+    } else {
+      timerEl.textContent = 'Too many attempts \u2014 try again in ' + remaining + 's';
+    }
+  }, 500);
+}
+function checkLockout(){
+  const lockedUntil = parseInt(localStorage.getItem('dash_lock_until')||'0');
+  if(Date.now() < lockedUntil) startLockTimer(lockedUntil);
+  lockAttempts = parseInt(localStorage.getItem('dash_lock_attempts')||'0');
+}
+
+// Whoever is walking away from the screen can put it straight back behind
+// the PIN. This is the only way to re-lock a board that stays on all day.
+function lockNow(){
+  if(!DASH_USER){ return; }
+  showLockScreen();
+}
+
+// Dropping out entirely, back to email and password.
+async function signOutFromLock(){
+  try{ await sb.auth.signOut(); }catch(e){}
+  DASH_USER = null; DASH_WHO = null;
+  hideLockScreen();
+  document.getElementById('dash-wrap').classList.remove('active');
+  document.getElementById('auth-wrap').classList.remove('hidden');
+}
 
 // AUTH
 async function dashSignIn() {
@@ -625,6 +804,8 @@ async function dashSignIn() {
   if (refused) { await sb.auth.signOut(); errEl.textContent = refused; return; }
 
   DASH_WHO = profile.full_name || null;
+  DASH_USER = data.user;
+  seedPin(data.user.id);          // 123456 until they change it, as elsewhere
   document.getElementById('auth-wrap').classList.add('hidden');
   document.getElementById('dash-wrap').classList.add('active');
   await fetchData();
@@ -1897,6 +2078,7 @@ function clearRecording(){
 
 /* ---- the settings sheet ---- */
 function openSettings(){
+  renderPinState();
   armSound();
   renderAlertSettings();
   document.getElementById('setm').classList.add('on');
@@ -2775,6 +2957,36 @@ function appDoorRefusal(profile){
   return null;
 }
 
+// Changing the PIN is per person and per screen: it is kept in this
+// browser against the signed-in user, never sent anywhere.
+function changeDashPin(){
+  const a = (document.getElementById('new-pin').value || '').trim();
+  const b = (document.getElementById('confirm-pin').value || '').trim();
+  const msg = document.getElementById('pin-msg');
+  msg.style.color = 'var(--red)';
+  if(!DASH_USER){ msg.textContent = 'Sign in first.'; return; }
+  if(!/^\d{6}$/.test(a)){ msg.textContent = 'The PIN must be exactly 6 digits.'; return; }
+  if(a !== b){ msg.textContent = 'The two PINs do not match.'; return; }
+  if(a === DEFAULT_PIN){ msg.textContent = 'Pick something other than ' + DEFAULT_PIN + '.'; return; }
+  localStorage.setItem(getPinKey(DASH_USER.id), a);
+  document.getElementById('new-pin').value = '';
+  document.getElementById('confirm-pin').value = '';
+  msg.style.color = 'var(--green)';
+  msg.textContent = 'PIN changed on this screen.';
+  renderPinState();
+}
+
+function renderPinState(){
+  const el = document.getElementById('pin-state');
+  if(!el) return;
+  if(!DASH_USER){ el.textContent = 'Sign in to set a PIN.'; return; }
+  const isDefault = getStoredPin() === DEFAULT_PIN;
+  el.innerHTML = isDefault
+    ? '<span style="color:var(--red);font-weight:700;">Still set to ' + DEFAULT_PIN +
+      ' &mdash; anybody who knows that can unlock this screen. Change it.</span>'
+    : 'Set' + (DASH_WHO ? ' for ' + DASH_WHO : '') + ' on this screen.';
+}
+
 // Check for existing session
 sb.auth.getSession().then(async ({ data }) => {
   if (data.session?.user) {
@@ -2782,9 +2994,14 @@ sb.auth.getSession().then(async ({ data }) => {
     // A reload must not walk back in through a door that has since been shut.
     if (profile && ['ops','admin'].includes(profile.role) && !appDoorRefusal(profile)) {
       DASH_WHO = profile.full_name || null;
+      DASH_USER = data.session.user;
+      seedPin(data.session.user.id);
       document.getElementById('auth-wrap').classList.add('hidden');
       document.getElementById('dash-wrap').classList.add('active');
-      await fetchData();
+      // The session on a wall screen lasts for months, so coming back to a
+      // loaded page is NOT proof of who is standing there. The board is
+      // built behind the lock and only revealed by the PIN.
+      showLockScreen();
     }
   }
 });
@@ -2879,6 +3096,23 @@ if ('serviceWorker' in navigator) {
     <div class="setrow">
       <button class="ghost" onclick="testAlert()">&#9654; Test it exactly as an order would</button>
     </div>
+
+    <!-- The PIN starts at 123456 for everybody, which is no secret at all.
+         It is only worth something once it has been changed. -->
+    <h3 style="margin-top:20px;">&#128274; PIN for this screen</h3>
+    <div class="setnote" id="pin-state">&mdash;</div>
+    <div class="setrow" style="gap:8px;flex-wrap:wrap;">
+      <input type="password" id="new-pin" inputmode="numeric" maxlength="6"
+             placeholder="New 6-digit PIN" autocomplete="new-password"
+             style="padding:9px 12px;border:1.5px solid var(--gray-border);border-radius:8px;
+                    font-family:inherit;font-size:14px;width:150px;">
+      <input type="password" id="confirm-pin" inputmode="numeric" maxlength="6"
+             placeholder="Confirm it" autocomplete="new-password"
+             style="padding:9px 12px;border:1.5px solid var(--gray-border);border-radius:8px;
+                    font-family:inherit;font-size:14px;width:150px;">
+      <button class="ghost" onclick="changeDashPin()">Change PIN</button>
+    </div>
+    <div class="setnote" id="pin-msg"></div>
   </div>
 </div>
 
