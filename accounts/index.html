@@ -357,11 +357,12 @@ font-family:var(--mono);margin-bottom:5px;}
                 <th data-k="value" onclick="sortTrack('value')" style="text-align:right;">Value</th>
                 <th data-k="paymentTerm" onclick="sortTrack('paymentTerm')">Terms</th>
                 <th data-k="deliveryNote" onclick="sortTrack('deliveryNote')">Del. note</th>
+                <th data-k="invoiceNo" onclick="sortTrack('invoiceNo')">Invoice no.</th>
                 <th data-k="invoiced" onclick="sortTrack('invoiced')" style="text-align:center;">Invoiced</th>
               </tr>
             </thead>
             <tbody id="track-body">
-              <tr><td colspan="12" class="empty-msg">Loading...</td></tr>
+              <tr><td colspan="13" class="empty-msg">Loading...</td></tr>
             </tbody>
           </table>
         </div>
@@ -898,7 +899,7 @@ async function fetchData(){
        The second sort key matters: paging by offset over a column with ties
        (and nulls) can repeat or skip rows between pages, so id breaks ties. */
     const data = await perfFetchAll(()=>sb.from('sales')
-      .select('id,sale_date,delivery_date,payment_due,payment_term,customer,location,litres,price_per_litre,cost_price,price_tba,fuel_type,rep_name,status,paid,invoiced,notes,delivered_at,cost_check_at,cost_check_by,cost_special,round_trip,route_url,route_url_at,route_url_by,distance_km,delivery_note_no,xero_exported_at')
+      .select('id,sale_date,delivery_date,payment_due,payment_term,customer,location,litres,price_per_litre,cost_price,price_tba,fuel_type,rep_name,status,paid,invoiced,notes,delivered_at,cost_check_at,cost_check_by,cost_special,round_trip,route_url,route_url_at,route_url_by,distance_km,delivery_note_no,invoice_no,xero_exported_at')
       .gte('sale_date',localISO(fromDate))
       .order('payment_due',{ascending:true})
       .order('id',{ascending:true}));
@@ -931,6 +932,7 @@ async function fetchData(){
       paid:s.paid,
       invoiced:!!s.invoiced,
       deliveryNote:s.delivery_note_no||'',
+      invoiceNo:s.invoice_no||'',
       xeroExportedAt:s.xero_exported_at||null,
       notes:s.notes||'',
       priceTba:!!s.price_tba,
@@ -1118,7 +1120,7 @@ function renderTracker(){
 
   const body = document.getElementById('track-body');
   if(!rows.length){
-    body.innerHTML = '<tr><td colspan="12" class="empty-msg">'+
+    body.innerHTML = '<tr><td colspan="13" class="empty-msg">'+
       (q?'No sale matches that search.':'No sales to show.')+'</td></tr>';
     return;
   }
@@ -1200,6 +1202,21 @@ function renderTracker(){
         + ' style="width:92px;padding:4px 6px;border:1px solid var(--gray-light);'
         + 'border-radius:5px;font-family:var(--mono);font-size:11px;outline:none;">';
 
+    // Invoice number. Unlike the delivery note this IS the number Xero files
+    // the invoice under, so it carries a unique rule in the database: Xero
+    // refuses a number it has used before, and goes on refusing it even
+    // after that invoice is deleted. Handing the same one over twice burns
+    // the number for good, so it is caught here - one box to fix - instead
+    // of in Xero as a failed import. Amber border while still empty.
+    const invCell = s.xeroExportedAt
+      ? '<span class="mono" style="font-size:11px;font-weight:700;">'
+        + (escHtml(s.invoiceNo) || '&mdash;') + ' &#128274;</span>'
+      : '<input type="text" value="' + escHtml(s.invoiceNo) + '" placeholder="&mdash;"'
+        + ' onchange="saveInvoiceNo(\'' + s.id + '\', this)"'
+        + ' style="width:92px;padding:4px 6px;border:1px solid '
+        + (String(s.invoiceNo||'').trim() ? 'var(--gray-light)' : 'var(--amber)') + ';'
+        + 'border-radius:5px;font-family:var(--mono);font-size:11px;outline:none;">';
+
     return '<tr'+(needsCheck?' style="background:var(--red-light);"':'')+'>'+
       '<td class="mono" style="white-space:nowrap;">'+fmtDate(s.date)+'</td>'+
       '<td class="mono" style="white-space:nowrap;">'+(s.deliveryDate?fmtDate(s.deliveryDate):'<span style="color:var(--gray-text);">&mdash;</span>')+'</td>'+
@@ -1216,6 +1233,7 @@ function renderTracker(){
       '<td class="mono" style="text-align:right;font-weight:700;">'+valueCell+'</td>'+
       '<td style="white-space:nowrap;">'+(s.paymentTerm||'&mdash;')+due+'</td>'+
       '<td>'+dnCell+'</td>'+
+      '<td>'+invCell+'</td>'+
       '<td style="text-align:center;"><input type="checkbox" style="width:16px;height:16px;cursor:pointer;"'+
         (s.invoiced?' checked':'')+' onchange="toggleInvoiced(\''+s.id+'\',this.checked,this)"></td>'+
     '</tr>';
@@ -1243,11 +1261,49 @@ async function saveDeliveryNote(id, input){
   }catch(e){
     const msg = (e.code === '23505' || /duplicate key/i.test(e.message||''))
       ? 'Delivery note ' + next + ' is already on another sale.\n\n'
-        + 'Each one becomes a Xero invoice number, so it can only be used once.'
+        + 'It becomes the Reference on a Xero invoice, so it can only point at one sale.'
       : 'Could not save the delivery note \u2014 try again:\n' + e.message;
     alert(msg);
     input.value = prev;
     if(sale) sale.deliveryNote = prev;
+  }finally{
+    input.disabled = false;
+  }
+}
+
+// The invoice number Xero will file the sale under. Saving one also ticks
+// "Invoiced": a sale carrying a real invoice number has, by definition, been
+// invoiced, and asking accounts to record the same fact twice is the double
+// entry this whole feature exists to remove. Clearing the number does NOT
+// untick it - the tick is also used for the odd sale invoiced outside the
+// app, and silently undoing someone's tick would be worse than leaving it.
+async function saveInvoiceNo(id, input){
+  const sale = allSales.find(s=>String(s.id)===String(id));
+  const prev = sale ? sale.invoiceNo : '';
+  const next = (input.value||'').trim();
+  if(next === prev) return;
+  input.disabled = true;
+  try{
+    const patch = { invoice_no: next === '' ? null : next };
+    if(next !== '') patch.invoiced = true;
+    const {error} = await sb.from('sales').update(patch).eq('id', id);
+    if(error) throw error;
+    if(sale){ sale.invoiceNo = next; if(next !== '') sale.invoiced = true; }
+    input.style.borderColor = 'var(--green)';
+    setTimeout(()=>{
+      input.style.borderColor = next ? 'var(--gray-light)' : 'var(--amber)';
+    }, 1200);
+    XeroExport.refreshCount();
+    renderTracker();
+  }catch(e){
+    const msg = (e.code === '23505' || /duplicate key/i.test(e.message||''))
+      ? 'Invoice number ' + next + ' is already on another sale.\n\n'
+        + 'Xero refuses a number it has used before \u2014 and goes on refusing it '
+        + 'even if that invoice is deleted \u2014 so each one can only be used once.'
+      : 'Could not save the invoice number \u2014 try again:\n' + e.message;
+    alert(msg);
+    input.value = prev;
+    if(sale) sale.invoiceNo = prev;
   }finally{
     input.disabled = false;
   }
@@ -1273,7 +1329,7 @@ async function saveDeliveryNote(id, input){
    not been exported before.
 ================================================================= */
 const XeroExport = (function(){
-  let settings = { account_code: '', tax_type: '' };
+  let settings = { account_code: '', tax_type: '', last_invoice_no: '' };
   let batch = [];
 
   // app_name (what reps type) -> invoice_name (what the office bills under).
@@ -1295,6 +1351,23 @@ const XeroExport = (function(){
   // not on the canonical list and Xero may well not recognise it either.
   function isUnmatched(sale){
     return !canonByName[norm(sale.customer)];
+  }
+
+  // ---- invoice numbers ----
+  //
+  // A sale is "pending" once it is fit to invoice: delivered, priced, with a
+  // delivery note. Whether it has an invoice number yet is a SEPARATE test,
+  // deliberately - if the number were part of whyNot(), nothing would ever be
+  // pending until it was numbered, and there would be no list to number.
+  function hasNumber(s){ return !!String(s.invoiceNo||'').trim(); }
+
+  // INV-1041 -> INV-1042. Keeps any prefix, any suffix, and the zero padding
+  // (INV-0041 -> INV-0042, not INV-42). Returns null if there are no digits
+  // to step, which is how the screen tells the accountant the format is wrong.
+  function nextNo(v){
+    const m = String(v||'').trim().match(/^(.*?)(\d+)(\D*)$/);
+    if(!m) return null;
+    return m[1] + String(Number(m[2]) + 1).padStart(m[2].length, '0') + m[3];
   }
 
   // Why each test is here, in the order a sale fails them:
@@ -1323,9 +1396,10 @@ const XeroExport = (function(){
   async function loadSettings(){
     try{
       const {data, error} = await sb.from('xero_settings')
-        .select('account_code,tax_type').eq('id',1).maybeSingle();
+        .select('account_code,tax_type,last_invoice_no').eq('id',1).maybeSingle();
       if(!error && data) settings = { account_code: data.account_code||'',
-                                      tax_type: data.tax_type||'' };
+                                      tax_type: data.tax_type||'',
+                                      last_invoice_no: data.last_invoice_no||'' };
     }catch(e){ /* the screen says they are missing */ }
 
     try{
@@ -1376,15 +1450,16 @@ const XeroExport = (function(){
     const r = {};
     HEADER.forEach(h => { r[h] = ''; });
     r['*ContactName']   = contactNameFor(s);
-    /* The invoice number is deliberately LEFT BLANK.
-       This is an import, not an API call, so any number written here would
-       sit outside the sequence Xero is already running - and Xero rejects a
-       number it has already used, so a clash is a failed import rather than
-       a quiet mistake. Xero's own numbering stays in charge.
-       The delivery note goes in Reference instead: that is the field that
-       ties the Xero invoice back to the load that was delivered.
-       Decided with Tom, 15 Dec 2026. */
-    r['*InvoiceNumber'] = '';
+    /* The invoice number continues the sequence Xero is already running.
+       It is typed by accounts - usually once per batch, in the export window
+       - rather than invented here, because Xero's own counter does not learn
+       about an imported number: raising an invoice by hand in Xero afterwards
+       takes the next number from ITS counter, which can walk straight into a
+       range this file already used. Xero then refuses the duplicate, loudly,
+       so nothing is silently wrong; somebody just has to sort it out.
+       The delivery note goes in Reference: that is what ties the Xero invoice
+       back to the load delivered. Decided with Tom, 15 Dec 2026. */
+    r['*InvoiceNumber'] = String(s.invoiceNo||'').trim();
     r['Reference']      = dn;
     r['*InvoiceDate']   = xeroDate(s.deliveryDate || s.date);
     r['*DueDate']       = xeroDate(s.paymentDue || s.deliveryDate || s.date);
@@ -1419,7 +1494,13 @@ const XeroExport = (function(){
     const rows    = all.filter(qualifies);
     const blocked = all.filter(s => !s.xeroExportedAt && whyNot(s) !== null
                                  && s.status !== 'cancelled');
+    // Sorted by delivery date so a numbered batch runs in the order the
+    // fuel actually went out - an invoice sequence that jumps about in time
+    // is the first thing an auditor asks about.
+    rows.sort((a,b) => (a.deliveryDate||a.date||'').localeCompare(b.deliveryDate||b.date||'')
+                       || (a.id > b.id ? 1 : -1));
     batch = rows;
+    const unnumbered = rows.filter(s => !hasNumber(s));
 
     const money = rows.reduce((a,s)=>a + (s.litres||0)*(s.price||0), 0);
     const litres= rows.reduce((a,s)=>a + (s.litres||0), 0);
@@ -1438,6 +1519,43 @@ const XeroExport = (function(){
        +   stat('Invoices', rows.length)
        +   stat('Litres', litres.toLocaleString('en-GB'))
        +   stat('Value', '$' + money.toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2}))
+       + '</div>';
+
+    // Invoice numbers. Shown FIRST because it is the one thing the
+    // accountant has to go and look up in Xero before exporting.
+    const startGuess = nextNo(settings.last_invoice_no) || '';
+    h += '<div style="border:1px solid '
+       + (unnumbered.length ? 'var(--amber)' : 'var(--gray-border)')
+       + ';border-radius:9px;padding:12px 14px;margin-bottom:14px;'
+       + (unnumbered.length ? 'background:var(--amber-light);' : '') + '">'
+       + '<div style="font-size:12px;font-weight:700;margin-bottom:8px;">'
+       + (unnumbered.length
+            ? '&#9888; ' + unnumbered.length + ' of these ' + rows.length
+              + ' still need an invoice number'
+            : 'Invoice numbers &mdash; all ' + rows.length + ' set')
+       + '</div>'
+       + '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;">'
+       +   '<div><label style="display:block;font-size:10.5px;text-transform:uppercase;'
+       +   'letter-spacing:.05em;color:var(--gray-text);font-weight:700;margin-bottom:3px;">'
+       +   'Start at</label>'
+       +   '<input id="xero-start" type="text" value="' + escHtml(startGuess) + '"'
+       +   ' placeholder="INV-1041"'
+       +   ' style="width:130px;padding:7px 9px;border:1px solid var(--gray-light);'
+       +   'border-radius:6px;font-family:var(--mono);font-size:12px;outline:none;"></div>'
+       +   '<button onclick="XeroExport.numberBatch()"'
+       +   ' style="padding:8px 14px;border:none;border-radius:7px;background:var(--blue);'
+       +   'color:#fff;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;">'
+       +   'Number these ' + rows.length + '</button>'
+       + '</div>'
+       + '<div style="font-size:11px;color:var(--gray-text);margin-top:7px;line-height:1.5;">'
+       + (settings.last_invoice_no
+            ? 'The last one this app issued was <b class="mono">'
+              + escHtml(settings.last_invoice_no) + '</b>. '
+            : '')
+       + 'Check it against Xero before you import &mdash; Xero\u2019s own counter does not '
+       + 'know about numbers that arrive by import, so the two can drift apart.'
+       + '</div>'
+       + '<div id="xero-num-msg" style="font-size:11px;margin-top:6px;"></div>'
        + '</div>';
 
     // The two Xero codes. Required on every line, so the download is
@@ -1489,11 +1607,14 @@ const XeroExport = (function(){
       h += '<div style="max-height:230px;overflow:auto;border:1px solid var(--gray-border);'
          + 'border-radius:9px;margin-bottom:6px;">'
          + '<table class="tbl" style="margin:0;"><thead><tr>'
-         + '<th>Reference</th><th>Contact name as Xero will see it</th>'
+         + '<th>Invoice no.</th><th>Reference</th><th>Contact name as Xero will see it</th>'
          + '<th style="text-align:right;">Litres</th><th style="text-align:right;">Value</th>'
          + '<th>Due</th></tr></thead><tbody>'
          + rows.map(s =>
-             '<tr><td class="mono">' + escHtml(s.deliveryNote) + '</td>'
+             '<tr><td class="mono" style="font-weight:700;">'
+           + (hasNumber(s) ? escHtml(s.invoiceNo)
+                           : '<span style="color:var(--amber);">&#9888; none</span>') + '</td>'
+           + '<td class="mono">' + escHtml(s.deliveryNote) + '</td>'
            + '<td>' + escHtml(contactNameFor(s))
            + (isUnmatched(s) ? ' <span style="color:var(--amber);font-weight:700;">&#9888;</span>' : '')
            + '</td>'
@@ -1507,17 +1628,17 @@ const XeroExport = (function(){
     } else {
       h += '<div style="padding:22px;text-align:center;color:var(--gray-text);font-size:12.5px;">'
          + 'Nothing is ready to export.<br>A sale needs to be delivered, have an agreed price '
-         + 'and have a delivery note typed in.</div>';
+         + 'and have a delivery note typed in.<br>The invoice number is filled in here.</div>';
     }
 
     document.getElementById('xero-body').innerHTML = h;
     const go = document.getElementById('xero-go');
-    go.disabled = !rows.length || needCodes;
+    go.disabled = !rows.length || needCodes || unnumbered.length > 0;
     go.style.opacity = go.disabled ? '.45' : '1';
     go.style.cursor  = go.disabled ? 'not-allowed' : 'pointer';
-    go.textContent = rows.length
-      ? '\u2193 Download ' + rows.length + ' invoice' + (rows.length===1?'':'s')
-      : 'Nothing to download';
+    go.textContent = !rows.length      ? 'Nothing to download'
+                   : unnumbered.length ? 'Number them first'
+                   : '\u2193 Download ' + rows.length + ' invoice' + (rows.length===1?'':'s');
   }
 
   function stat(label, v){
@@ -1534,6 +1655,91 @@ const XeroExport = (function(){
          + 'border-radius:6px;font-family:var(--mono);font-size:12px;outline:none;">'
          + '<div style="font-size:10px;color:var(--gray-text);margin-top:2px;">in Xero: '
          + hint + '</div></div>';
+  }
+
+  /* Number the whole batch from one starting number.
+     Two things make this safe to press:
+       - it NEVER overwrites a number already typed by hand, so correcting
+         one row and pressing the button again does not undo the correction;
+       - it asks the database whether any of the numbers it is about to use
+         already exists ANYWHERE in sales - not just in the window on screen -
+         and refuses the lot if so, before writing a single one. Half a batch
+         written and half refused is the one outcome worth engineering out,
+         because the numbers it did write are gone for good in Xero. */
+  async function numberBatch(){
+    const msg = document.getElementById('xero-num-msg');
+    const start = (document.getElementById('xero-start').value||'').trim();
+    const say = (c,t) => { msg.style.color = 'var(--'+c+')'; msg.innerHTML = t; };
+
+    if(!start){ say('red','Type the number to start from first.'); return; }
+    if(nextNo(start) === null){
+      say('red','<b>' + escHtml(start) + '</b> has no number in it to count on from. '
+                + 'Something like <span class="mono">INV-1041</span>.');
+      return;
+    }
+
+    const todo = batch.filter(s => !hasNumber(s));
+    if(!todo.length){ say('gray-text','They all have a number already.'); return; }
+
+    // Work out the numbers first, on screen, writing nothing.
+    const plan = [];
+    let no = start;
+    for(const sale of todo){
+      plan.push({ id: sale.id, no: no, sale: sale });
+      no = nextNo(no);
+    }
+    const wanted = plan.map(p => p.no);
+
+    // Anything already numbered in this window counts as taken too.
+    const takenHere = batch.filter(hasNumber).map(s => String(s.invoiceNo).trim());
+    const clashHere = wanted.filter(w => takenHere.indexOf(w) !== -1);
+    if(clashHere.length){
+      say('red','Those numbers run into <b class="mono">' + escHtml(clashHere[0])
+          + '</b>, which is already on one of these sales. Start higher.');
+      return;
+    }
+
+    say('gray-text','Checking \u2026');
+    try{
+      const {data, error} = await sb.from('sales')
+        .select('id,invoice_no').in('invoice_no', wanted);
+      if(error) throw error;
+      if((data||[]).length){
+        say('red','<b class="mono">' + escHtml(data[0].invoice_no)
+            + '</b> has already been used on another sale, so this run would clash. '
+            + 'Start from a higher number.');
+        return;
+      }
+    }catch(e){
+      say('red','Could not check for clashes, so nothing was numbered: ' + e.message);
+      return;
+    }
+
+    say('gray-text','Numbering \u2026');
+    let done = 0;
+    for(const p of plan){
+      try{
+        const {error} = await sb.from('sales')
+          .update({ invoice_no: p.no, invoiced: true }).eq('id', p.id);
+        if(error) throw error;
+        p.sale.invoiceNo = p.no;
+        p.sale.invoiced = true;
+        done++;
+      }catch(e){
+        say('red','Stopped after ' + done + ' of ' + plan.length + ': ' + e.message
+            + ' \u2014 the ones already numbered are saved.');
+        render(); renderTracker(); refreshCount();
+        return;
+      }
+    }
+
+    render();
+    renderTracker();
+    refreshCount();
+    const m2 = document.getElementById('xero-num-msg');
+    if(m2){ m2.style.color = 'var(--green)';
+            m2.textContent = 'Numbered ' + done + ', ' + plan[0].no + ' to '
+                             + plan[plan.length-1].no + '.'; }
   }
 
   async function saveCodes(){
@@ -1564,6 +1770,15 @@ const XeroExport = (function(){
   async function download(){
     const rows = batch.slice();
     if(!rows.length) return;
+    // Belt and braces - the button is already disabled in this case, but a
+    // blank invoice number is what fails the whole import at Xero's end.
+    const missing = rows.filter(s => !hasNumber(s));
+    if(missing.length){
+      alert(missing.length + ' of these have no invoice number yet, so the file '
+          + 'would be refused by Xero.\n\nUse "Number these ' + rows.length
+          + '" first, or type them into the Invoice no. column.');
+      return;
+    }
     const go = document.getElementById('xero-go');
     go.disabled = true; go.textContent = 'Saving\u2026';
 
@@ -1582,6 +1797,20 @@ const XeroExport = (function(){
     }
 
     rows.forEach(s => { s.xeroExportedAt = stamp; });
+
+    // Remember the highest number issued, so next time the window can offer
+    // the one after it. Best effort: a sale already stamped as exported is
+    // not worth refusing a file over, and the accountant can always read the
+    // last number off Xero.
+    try{
+      const highest = rows.map(s => String(s.invoiceNo||'').trim())
+                          .sort((a,b) => a.localeCompare(b, undefined, {numeric:true}))
+                          .pop();
+      if(highest){
+        await sb.from('xero_settings').update({ last_invoice_no: highest }).eq('id',1);
+        settings.last_invoice_no = highest;
+      }
+    }catch(e){ /* the field is a convenience, not a record */ }
 
     const csv  = buildCsv(rows);
     // \ufeff: Excel opens a plain UTF-8 CSV in the system codepage and turns
@@ -1607,6 +1836,7 @@ const XeroExport = (function(){
 
   return { refreshCount, loadSettings, ready, qualifies, whyNot,
            open, close, render, saveCodes, download,
+           numberBatch, nextNo, hasNumber,
            contactNameFor, isUnmatched,
            buildCsv, rowFor, xeroDate, csvCell, HEADER,
            settings: () => settings,
@@ -4719,9 +4949,8 @@ function renderForecastChart(rows){
   <div class="lbox" style="max-width:720px;width:100%;">
     <h2>&#128228; Export to Xero</h2>
     <div class="lsub">
-      Builds Xero&rsquo;s own sales invoice file. The invoice number is left
-      <b>blank</b>, so Xero carries on with its own numbering &mdash; the delivery
-      note goes in the <b>Reference</b> field instead. Bring it in at
+      Builds Xero&rsquo;s own sales invoice file. Invoice numbers carry on from your
+      Xero sequence; the delivery note goes in the <b>Reference</b> field. Bring it in at
       <b>Business &rsaquo; Invoices &rsaquo; Import</b>, as <b>DRAFT</b>, so you can
       check each one before approving it.
     </div>

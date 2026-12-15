@@ -46,7 +46,7 @@ const SALE = `(over) => Object.assign({
   paymentTerm: '14 days', customer: 'Grainco', location: 'Marondera',
   litres: 10000, price: 1.42, cost: 1.30, value: 14200,
   fuelType: 'Diesel', rep: 'Carrie Watson', status: 'delivered',
-  priceTba: false, invoiced: false, deliveryNote: 'DN-4471',
+  priceTba: false, invoiced: false, deliveryNote: 'DN-4471', invoiceNo: 'INV-1041',
   xeroExportedAt: null, notes: ''
 }, over || {})`;
 
@@ -88,16 +88,15 @@ test('every column Xero marks required is filled in', async ({ page }) => {
   console.log(JSON.stringify(out.byName, null, 1));
   expect(out.lineCount).toBe(2);                       // header + one invoice
 
-  for (const col of ['*ContactName','*InvoiceDate','*DueDate',
+  // The nine required ones must all carry a value.
+  for (const col of ['*ContactName','*InvoiceNumber','*InvoiceDate','*DueDate',
                      '*Description','*Quantity','*UnitAmount']) {
     expect(out.byName[col], col + ' was left blank').toBeTruthy();
   }
-  // *InvoiceNumber is left EMPTY on purpose, even though Xero's template
-  // marks it required. This is an import, so a number invented here would
-  // sit outside the sequence Xero is already running, and Xero rejects a
-  // number it has used before - a clash would fail the whole import. Xero
-  // keeps its own numbering; the delivery note is the Reference instead.
-  expect(out.byName['*InvoiceNumber']).toBe('');
+  // Two DIFFERENT fields, and getting them the wrong way round was the whole
+  // point of the 15 Dec 2026 change: the invoice number continues Xero's own
+  // sequence, the delivery note is only the Reference.
+  expect(out.byName['*InvoiceNumber']).toBe('INV-1041');
   expect(out.byName['Reference']).toBe('DN-4471');
   expect(out.byName['*Quantity']).toBe('10000');
   expect(out.byName['*UnitAmount']).toBe('1.4200');
@@ -240,8 +239,8 @@ test.describe('the admin copy', () => {
     console.log(JSON.stringify(byName, null, 1));
 
     expect(lines.length).toBe(2);
-    expect(byName['*InvoiceNumber']).toBe('');       // Xero numbers it
-    expect(byName['Reference']).toBe('DN-4471');     // the delivery note
+    expect(byName['*InvoiceNumber']).toBe('INV-1041');   // continues Xero's run
+    expect(byName['Reference']).toBe('DN-4471');         // the delivery note
     expect(byName['*InvoiceDate']).toBe('12/12/2026');
     expect(byName['*DueDate']).toBe('26/12/2026');
     expect(byName['*Quantity']).toBe('10000');
@@ -314,17 +313,21 @@ test.describe('the admin copy', () => {
         const empty = tbl ? tbl.querySelector('#track-body td[colspan]') : null;
         return {
           dnHeader: !!document.querySelector('th[data-k="deliveryNote"]'),
+          invHeader: !!document.querySelector('th[data-k="invoiceNo"]'),
+          startBox: src.includes('id="xero-start"'),
           button:   !!document.getElementById('xero-btn'),
           counter:  !!document.getElementById('xero-count'),
           modal:    !!document.getElementById('xero-modal'),
           body:     !!document.getElementById('xero-body'),
           heads:    heads,
           colspan:  empty ? Number(empty.getAttribute('colspan')) : null,
-          fetches:  src.includes('delivery_note_no,xero_exported_at')
+          fetches:  src.includes('delivery_note_no,invoice_no,xero_exported_at')
         };
       });
       console.log(app + ' ' + JSON.stringify(out));
       expect(out.dnHeader, app + ' needs the Del. note column').toBe(true);
+      expect(out.invHeader, app + ' needs the Invoice no. column').toBe(true);
+      expect(out.startBox, app + ' needs the "start at" numbering box').toBe(true);
       expect(out.button,   app + ' needs the export button').toBe(true);
       expect(out.counter,  app + ' needs the ready counter').toBe(true);
       expect(out.modal,    app + ' needs the export modal').toBe(true);
@@ -335,5 +338,74 @@ test.describe('the admin copy', () => {
       expect(out.colspan, app + ' colspan must match the header count')
         .toBe(out.heads);
     }
+  });
+});
+
+
+// ---------------------------------------------------------------------------
+// COUNTING ON FROM THE LAST NUMBER.
+//
+// Xero refuses an invoice number it has used before, and goes on refusing it
+// even after that invoice is deleted - so a number handed over twice is burnt,
+// not merely wrong. The stepping has to be exact, in both copies.
+// ---------------------------------------------------------------------------
+test.describe('invoice numbering', () => {
+
+  const CASES = [
+    ['INV-1041', 'INV-1042', 'plain prefix'],
+    ['INV-0041', 'INV-0042', 'zero padding is kept'],
+    ['INV-0099', 'INV-0100', 'padding absorbs the carry'],
+    ['1041',     '1042',     'bare number'],
+    ['INV-999',  'INV-1000', 'widens when it has to'],
+    ['2026/014', '2026/015', 'slash format'],
+    ['INV-12A',  'INV-13A',  'trailing letters survive'],
+    ['  INV-7 ', 'INV-8',    'trimmed first']
+  ];
+
+  test('/accounts/ steps the number without losing the format', async ({ page }) => {
+    await boot(page);
+    for (const [from, to, why] of CASES) {
+      const got = await page.evaluate(`XeroExport.nextNo(${JSON.stringify(from)})`);
+      console.log(JSON.stringify(from) + ' -> ' + JSON.stringify(got) + '   (' + why + ')');
+      expect(got, why).toBe(to);
+    }
+    // No digits at all: there is nothing to count on from, and the window has
+    // to say so rather than invent INV-ABC1.
+    expect(await page.evaluate(`XeroExport.nextNo('INVOICE')`)).toBeNull();
+    expect(await page.evaluate(`XeroExport.nextNo('')`)).toBeNull();
+  });
+
+  test('/admin/ steps it identically', async ({ page }) => {
+    const errs = [];
+    page.on('pageerror', e => errs.push('PAGEERROR: ' + e.message));
+    await page.goto('/admin/');
+    await page.waitForTimeout(2300);
+    for (const [from, to, why] of CASES) {
+      const got = await page.evaluate(`AccountsApp.xeroNextNo(${JSON.stringify(from)})`);
+      expect(got, why).toBe(to);
+    }
+    expect(await page.evaluate(`AccountsApp.xeroNextNo('INVOICE')`)).toBeNull();
+    expect(errs).toEqual([]);
+  });
+
+  // The invoice number is NOT one of whyNot()'s tests, on purpose: if it were,
+  // a sale would never be "ready" until it had a number, so the export window
+  // would show an empty list and there would be nothing to number. The number
+  // is gathered inside the window instead.
+  test('a missing invoice number does not hide the sale from the window', async ({ page }) => {
+    await boot(page);
+    const out = await page.evaluate(`(() => ({
+      unnumbered: XeroExport.whyNot(mkSale({ invoiceNo: '' })),
+      numbered:   XeroExport.whyNot(mkSale()),
+      hasNone:    XeroExport.hasNumber(mkSale({ invoiceNo: '' })),
+      hasBlank:   XeroExport.hasNumber(mkSale({ invoiceNo: '   ' })),
+      hasOne:     XeroExport.hasNumber(mkSale())
+    }))()`);
+    console.log(JSON.stringify(out, null, 1));
+    expect(out.unnumbered).toBeNull();     // still listed, still exportable-in-principle
+    expect(out.numbered).toBeNull();
+    expect(out.hasNone).toBe(false);       // but the download is blocked on this
+    expect(out.hasBlank).toBe(false);      // whitespace is not a number
+    expect(out.hasOne).toBe(true);
   });
 });
