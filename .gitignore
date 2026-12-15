@@ -21,3 +21,4 @@ Thumbs.db
 .env.*
 *.key
 *.pem
+tests/*.log
