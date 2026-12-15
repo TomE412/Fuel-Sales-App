@@ -529,3 +529,264 @@ Friday 09 October 2026
 }
 
 [125/432] [chromium] › delivery-board.spec.js:36:1 › the board is one list, soonest first, and nothing ages off it
+[chromium] › dashboard-pin.spec.js:160:1 › a new PIN must be six digits, match, and not be the default
+{
+ "tooShort": "The PIN must be exactly 6 digits.",
+ "mismatch": "The two PINs do not match.",
+ "isDefault": "Pick something other than 123456.",
+ "letters": "The PIN must be exactly 6 digits.",
+ "stored": null
+}
+
+[126/432] [chromium] › delivery-schedule.spec.js:69:1 › the schedule groups by promised day and totals the fuel
+[chromium] › delivery-board.spec.js:36:1 › the board is one list, soonest first, and nothing ages off it
+{
+ "todayPanelGone": true,
+ "order": [
+  "Late ThreeDiesel",
+  "Late OneDiesel",
+  "Due TodayDiesel",
+  "Future TwoDiesel",
+  "Future TenDiesel",
+  "No DateDiesel"
+ ],
+ "count": "6",
+ "litres": "80,000 L",
+ "metas": [
+  "Shamva · Molly · 3 days late",
+  "Mvuma · Tom · 1 day late",
+  "Westgate · Molly · today",
+  "Norton · Tom",
+  "Gweru · Tom",
+  "Harare · Niel · no delivery date"
+ ],
+ "cells": {
+  "rig": true,
+  "lit": "15,000 L",
+  "del": true
+ },
+ "delivered": [
+  "Ticked OffDiesel"
+ ]
+}
+
+[127/432] [chromium] › delivery-schedule.spec.js:116:1 › the message always matches what the panel is showing
+[chromium] › delivery-schedule.spec.js:69:1 › the schedule groups by promised day and totals the fuel
+
+--- DELIVERY SCHEDULE ---
+*SKELSEE DELIVERY SCHEDULE*
+
+*Still to deliver: 144,000 L*
+Diesel 136,000 L  ·  Petrol 2,000 L  ·  Paraffin 6,000 L
+
+*SUN 13/12  (LATE by 2 days)  —  15,000 L*
+• Petroflex  —  15,000 L Diesel  —  Shamva  —  no truck yet
+
+*MON 14/12  (LATE by 1 day)  —  8,000 L*
+• Grainco (Private) Limited  —  8,000 L Diesel  —  Headlands  —  no truck yet
+
+*TUE 15/12  (TODAY)  —  42,000 L*
+• Sunny Yi Feng Tiles  —  40,000 L Diesel  —  Norton  —  SH07 Amos
+• Dynamic Logistics  —  2,000 L Petrol  —  Westgate  —  no truck yet
+
+*WED 16/12  (TOMORROW)  —  25,000 L*
+• Proton Bakers (Pvt) Ltd  —  25,000 L Diesel  —  Harare  —  SR02 Dennis
+
+*FRI 18/12  —  46,000 L*
+• JR Goddard Contracting  —  40,000 L Diesel  —  Gweru  —  SR01
+• Nemchem International  —  6,000 L Paraffin  —  Msasa  —  no truck yet
+
+*NO DATE AGREED YET  —  8,000 L*
+• Celibel Investments  —  8,000 L Diesel  —  Domboshawa  —  no truck yet
+
+8 orders over 6 days
+
+
+[128/432] [chromium] › delivery-schedule.spec.js:144:1 › an empty board says so rather than sending a blank message
+[chromium] › delivery-schedule.spec.js:116:1 › the message always matches what the panel is showing
+{
+ "onScreen": [
+  "Petroflex",
+  "Grainco (Private) Limited",
+  "Sunny Yi Feng Tiles",
+  "Dynamic Logistics",
+  "Proton Bakers (Pvt) Ltd",
+  "JR Goddard Contracting",
+  "Nemchem International",
+  "Celibel Investments"
+ ],
+ "inMsg": [
+  "Petroflex",
+  "Grainco (Private) Limited",
+  "Sunny Yi Feng Tiles",
+  "Dynamic Logistics",
+  "Proton Bakers (Pvt) Ltd",
+  "JR Goddard Contracting",
+  "Nemchem International",
+  "Celibel Investments"
+ ],
+ "count": "8",
+ "litres": "144,000 L"
+}
+
+[129/432] [chromium] › delivery-schedule.spec.js:154:1 › both apps build the same schedule message
+[130/432] [chromium] › driver-whatsapp.spec.js:60:1 › the driver gets the whole job and none of the money
+[131/432] [chromium] › driver-whatsapp.spec.js:98:1 › a rigid shows no trailer or pump, a tanker without one says so
+[chromium] › driver-whatsapp.spec.js:60:1 › the driver gets the whole job and none of the money
+
+--- TANKER JOB ---
+*SKELSEE DELIVERY*
+
+*Customer:* Olivine Industries
+*Where:* Birmingham, Harare
+*Date:* 16/10/2026
+*Load:* 18,000 L  Diesel
+
+*Truck:* SH01  ·  AEZ 9005
+*Trailer:* ST01  ·  ACZ 9014
+*Driver:* Pachavo Chitsa  00263772913225
+*Pump unit:* SP01  ·  AFU 6092  —  Bernard  00263773259308
+
+*Notes:*
+Gate round the back, ask for Joseph https://maps.app.goo.gl/x7Kp2
+
+Sales rep: Molly Gwatidah
+Ref: 3451
+
+
+[132/432] [chromium] › driver-whatsapp.spec.js:132:1 › reopening the panel does not leave the last job in the box
+[chromium] › driver-whatsapp.spec.js:98:1 › a rigid shows no trailer or pump, a tanker without one says so
+
+--- RIGID JOB ---
+*SKELSEE DELIVERY*
+
+*Customer:* Yellowcob t/a Spar
+*Where:* Westgate
+*Date:* 16/10/2026
+*Load:* 2,000 L  Petrol
+
+*Truck:* SR02  ·  ACQ 3752
+*Driver:* Dennis Chitara  00263772885979
+
+Sales rep: Molly Gwatidah
+Ref: 3452
+
+
+
+--- HIRED PUMP ---
+*SKELSEE DELIVERY*
+
+*Customer:* Olivine Industries
+*Where:* Birmingham, Harare
+*Date:* 16/10/2026
+*Load:* 18,000 L  Diesel
+
+*Truck:* SH01  ·  AEZ 9005
+*Trailer:* ST01  ·  ACZ 9014
+*Driver:* Pachavo Chitsa  00263772913225
+*Pump unit:* ZIMP1  ·  AFX 2222  (hired in)  —  Lovemore Sibanda  00263771987654
+
+*Notes:*
+Gate round the back, ask for Joseph https://maps.app.goo.gl/x7Kp2
+
+Sales rep: Molly Gwatidah
+Ref: 3451
+
+
+[133/432] [chromium] › driver-whatsapp.spec.js:158:1 › both apps build the same driver message
+[134/432] [chromium] › edit-sale-customer.spec.js:33:1 › correcting the customer on a saved sale actually sends the customer
+[chromium] › driver-whatsapp.spec.js:132:1 › reopening the panel does not leave the last job in the box
+{
+ "before": {
+  "text": "*SKELSEE DELIVERY*\n\n*Customer:* Olivine ",
+  "shown": ""
+ },
+ "after": {
+  "text": "",
+  "shown": "none"
+ }
+}
+
+[135/432] [chromium] › edit-sale-customer.spec.js:88:1 › an edit the database refuses is reported, not swallowed
+[chromium] › edit-sale-customer.spec.js:33:1 › correcting the customer on a saved sale actually sends the customer
+{
+ "openedWith": "Elsberry",
+ "sent": {
+  "sale_date": "2026-10-14",
+  "customer": "Olivine Industries",
+  "customer_id": "cust-olivine",
+  "location": "Mazowe",
+  "fuel_type": "Diesel",
+  "litres": 20000,
+  "price_per_litre": 1.85,
+  "cost_price": null,
+  "cost_special": false,
+  "price_tba": false,
+  "delivery_date": "2026-10-15",
+  "payment_term": "30 days",
+  "payment_due": "2026-11-14",
+  "paid": false,
+  "notes": "",
+  "round_trip": false,
+  "route_url": null,
+  "route_url_at": null,
+  "route_url_by": null
+ }
+}
+
+[136/432] [chromium] › edit-sale-customer.spec.js:135:1 › both apps send the customer when updating a sale
+[137/432] [chromium] › edit-sale-customer.spec.js:155:1 › editing a credit sale does not corrupt its payment term or due date
+[chromium] › edit-sale-customer.spec.js:88:1 › an edit the database refuses is reported, not swallowed
+{
+ "refused": "Could not update sale: Nothing was saved. The database accepted the request but changed no rows - usually that means this account is not allowed to edit another rep's sale. Nothing has been lost; the sale is unchanged.",
+ "accepted": null
+}
+
+[138/432] [chromium] › egress-measure.spec.js:19:3 › egress on one load: Rep sales app
+[chromium] › edit-sale-customer.spec.js:155:1 › editing a credit sale does not corrupt its payment term or due date
+{
+ "first": {
+  "sale_date": "2026-10-14",
+  "customer": "Elsberry",
+  "customer_id": "cust-elsberry",
+  "location": "Mazowe",
+  "fuel_type": "Diesel",
+  "litres": 20000,
+  "price_per_litre": 1.85,
+  "cost_price": null,
+  "cost_special": false,
+  "price_tba": false,
+  "delivery_date": "2026-10-15",
+  "payment_term": "30 days",
+  "payment_due": "2026-11-14",
+  "paid": false,
+  "notes": "",
+  "round_trip": false,
+  "route_url": null,
+  "route_url_at": null,
+  "route_url_by": null
+ },
+ "second": {
+  "sale_date": "2026-10-14",
+  "customer": "Elsberry",
+  "customer_id": "cust-elsberry",
+  "location": "Mazowe",
+  "fuel_type": "Diesel",
+  "litres": 20000,
+  "price_per_litre": 1.85,
+  "cost_price": null,
+  "cost_special": false,
+  "price_tba": false,
+  "delivery_date": "2026-10-15",
+  "payment_term": "30 days",
+  "payment_due": "2026-11-14",
+  "paid": false,
+  "notes": "",
+  "round_trip": false,
+  "route_url": null,
+  "route_url_at": null,
+  "route_url_by": null
+ }
+}
+
+[139/432] [chromium] › egress-measure.spec.js:19:3 › egress on one load: Admin app
