@@ -1328,6 +1328,11 @@ font-family:var(--mono);margin-bottom:5px;}
                 <span class="bk-chip" data-t="belowcost" onclick="AccountsApp.setTrackFilter('belowcost')" style="border-color:var(--red);color:var(--red);">&#9888; Below cost</span>
                 <input type="text" id="track-search" placeholder="Search customer..." oninput="AccountsApp.renderTracker()"
                   style="padding:6px 10px;border:1px solid var(--gray-light);border-radius:7px;font-family:inherit;font-size:12px;width:180px;outline:none;">
+                <button id="xero-btn" onclick="AccountsApp.xeroOpen()" title="Build the Xero sales invoice CSV"
+                  style="padding:7px 13px;border:none;border-radius:7px;background:var(--blue);color:#fff;
+                         font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;">
+                  &#128228; Export to Xero <span id="xero-count"></span>
+                </button>
               </div>
             </div>
             <div id="cost-alarm" style="display:none;margin:0 0 10px;padding:10px 14px;background:var(--red-light);border:1px solid var(--red);border-left-width:4px;border-radius:8px;font-size:12.5px;color:var(--red-dark);font-weight:700;"></div>
@@ -1345,10 +1350,11 @@ font-family:var(--mono);margin-bottom:5px;}
                     <th data-k="cost" onclick="AccountsApp.sortTrack('cost')" style="text-align:right;">Cost/L</th>
                     <th data-k="value" onclick="AccountsApp.sortTrack('value')" style="text-align:right;">Value</th>
                     <th data-k="paymentTerm" onclick="AccountsApp.sortTrack('paymentTerm')">Terms</th>
+                    <th data-k="deliveryNote" onclick="AccountsApp.sortTrack('deliveryNote')">Del. note</th>
                   </tr>
                 </thead>
                 <tbody id="track-body">
-                  <tr><td colspan="9" class="empty-msg">Loading...</td></tr>
+                  <tr><td colspan="11" class="empty-msg">Loading...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -1764,6 +1770,36 @@ font-family:var(--mono);margin-bottom:5px;}
           </div>
         </div>
         </div><!-- /view-reports -->
+      </div>
+
+      <!-- XERO EXPORT MODAL -->
+      <!-- Lives INSIDE #sec-accounts deliberately: the table styling it uses
+           is scoped "#sec-accounts .tbl", so the same markup at the end of
+           the file would render an unstyled table. -->
+      <div class="lmodal" id="xero-modal">
+        <div class="lbox" style="max-width:720px;width:100%;">
+          <h2>&#128228; Export to Xero</h2>
+          <div class="lsub">
+            Builds Xero&rsquo;s own sales invoice file. The invoice number is left
+      <b>blank</b>, so Xero carries on with its own numbering &mdash; the delivery
+      note goes in the <b>Reference</b> field instead. Bring it in at
+            <b>Business &rsaquo; Invoices &rsaquo; Import</b>, as <b>DRAFT</b>, so you can
+            check each one before approving it.
+          </div>
+
+          <div id="xero-body" style="margin:14px 0;"></div>
+
+          <div style="display:flex;gap:9px;justify-content:flex-end;flex-wrap:wrap;">
+            <button onclick="AccountsApp.xeroClose()"
+              style="padding:10px 16px;border:1px solid var(--gray-light);border-radius:8px;
+                     background:#fff;font-family:inherit;font-size:13px;font-weight:700;
+                     cursor:pointer;">Cancel</button>
+            <button id="xero-go" onclick="AccountsApp.xeroDownload()"
+              style="padding:10px 18px;border:none;border-radius:8px;background:var(--blue);
+                     color:#fff;font-family:inherit;font-size:13px;font-weight:700;
+                     cursor:pointer;">Download</button>
+          </div>
+        </div>
       </div>
 
       <!-- CUSTOMER EDIT MODAL -->
@@ -5288,7 +5324,7 @@ const AccountsApp = (() => {
          11 Dec 2026. id breaks ties so offset paging cannot repeat or skip a
          row between pages. */
       const data = await perfFetchAll(()=>sb.from('sales')
-        .select('id,sale_date,delivery_date,payment_due,payment_term,customer,location,litres,price_per_litre,cost_price,price_tba,fuel_type,rep_name,status,paid,notes,delivered_at,cost_check_at,cost_check_by,cost_special,round_trip,route_url,route_url_at,route_url_by,distance_km')
+        .select('id,sale_date,delivery_date,payment_due,payment_term,customer,location,litres,price_per_litre,cost_price,price_tba,fuel_type,rep_name,status,paid,notes,delivered_at,cost_check_at,cost_check_by,cost_special,round_trip,route_url,route_url_at,route_url_by,distance_km,delivery_note_no,xero_exported_at')
         .gte('sale_date',localISO(fromDate))
         .order('payment_due',{ascending:true})
         .order('id',{ascending:true}));
@@ -5322,6 +5358,8 @@ const AccountsApp = (() => {
         notes:s.notes||'',
         priceTba:!!s.price_tba,
         deliveredAt:s.delivered_at||null,
+        deliveryNote:s.delivery_note_no||'',
+        xeroExportedAt:s.xero_exported_at||null,
         status:s.status
       }));
       // Save fresh data for offline use
@@ -5349,6 +5387,7 @@ const AccountsApp = (() => {
 
   function renderAll(){
     renderTracker();
+    xeroRefreshCount();
   }
 
   // ===== SALES TRACKER =====
@@ -5474,7 +5513,7 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
 
     const body = document.getElementById('track-body');
     if(!rows.length){
-      body.innerHTML = '<tr><td colspan="9" class="empty-msg">'+
+      body.innerHTML = '<tr><td colspan="11" class="empty-msg">'+
         (q?'No sale matches that search.':'No sales to show.')+'</td></tr>';
       return;
     }
@@ -5543,6 +5582,17 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
       const due = s.paymentDue
         ? '<div style="font-size:10px;color:var(--gray-text);">due '+fmtDate(s.paymentDue)+'</div>'
         : '';
+      // Delivery note. Once written into a Xero CSV the note IS the Xero
+      // invoice number, so it locks rather than letting the two drift apart.
+      const dnCell = s.xeroExportedAt
+        ? '<span class="mono" style="font-size:11px;" title="Exported to Xero on '
+          + fmtDate(String(s.xeroExportedAt).split('T')[0]) + '">'
+          + (escHtml(s.deliveryNote) || '&mdash;') + ' &#128274;</span>'
+        : '<input type="text" value="' + escHtml(s.deliveryNote) + '" placeholder="&mdash;"'
+          + ' onchange="AccountsApp.saveDeliveryNote(\'' + s.id + '\', this)"'
+          + ' style="width:92px;padding:4px 6px;border:1px solid var(--gray-light);'
+          + 'border-radius:5px;font-family:var(--mono);font-size:11px;outline:none;">';
+
       return '<tr'+(needsCheck?' style="background:var(--red-light);"':'')+'>'+
         '<td class="mono" style="white-space:nowrap;">'+fmtDate(s.date)+'</td>'+
         '<td class="mono" style="white-space:nowrap;">'+(s.deliveryDate?fmtDate(s.deliveryDate):'<span style="color:var(--gray-text);">&mdash;</span>')+'</td>'+
@@ -5558,6 +5608,7 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
       '<td class="mono" style="text-align:right;">'+costCell+'</td>'+
         '<td class="mono" style="text-align:right;font-weight:700;">'+valueCell+'</td>'+
         '<td style="white-space:nowrap;">'+(s.paymentTerm||'&mdash;')+due+'</td>'+
+        '<td>'+dnCell+'</td>'+
       '</tr>';
     }).join('');
   }
@@ -7241,8 +7292,320 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
       '</div>';
   }
 
+  /* ================= XERO SALES INVOICE EXPORT =================
+
+     The SECOND copy of this. The first is in accounts/index.html and the
+     two must stay in step - the standalone Accounts app and this tab are
+     the same screen for different people, and an accountant switching
+     between them must not find one of them silently different.
+     (Same arrangement as the rig code in admin + dashboard.)
+
+     No Xero API: this writes Xero's own SalesInvoiceTemplate.csv, imported
+     by hand at Business > Invoices > Import. Nine columns are required,
+     marked by Xero with a leading asterisk. The customer's VAT number is
+     not among them - it lives on the contact record inside Xero.
+  ================================================================= */
+  const XERO_HEADER = ['*ContactName','EmailAddress','POAddressLine1','POAddressLine2',
+    'POAddressLine3','POAddressLine4','POCity','PORegion','POPostalCode','POCountry',
+    '*InvoiceNumber','Reference','*InvoiceDate','*DueDate','Total','InventoryItemCode',
+    '*Description','*Quantity','*UnitAmount','Discount','*AccountCode','*TaxType',
+    'TaxAmount','TrackingName1','TrackingOption1','TrackingName2','TrackingOption2',
+    'Currency','BrandingTheme'];
+
+  let xeroSettings = { account_code:'', tax_type:'' };
+  let xeroCanon = {};
+  let xeroBatch = [];
+
+  function xNorm(v){ return String(v||'').trim().toLowerCase().replace(/\s+/g,' '); }
+  function xeroContactName(sale){
+    return (xeroCanon[xNorm(sale.customer)] || sale.customer || '').trim();
+  }
+  function xeroUnmatched(sale){ return !xeroCanon[xNorm(sale.customer)]; }
+
+  function xeroWhyNot(s){
+    if (s.xeroExportedAt)                   return 'already sent to Xero';
+    // status, NOT delivery_date - that column is the PLANNED date and is
+    // set long before the truck arrives.
+    if (s.status !== 'delivered')           return 'not delivered yet';
+    if (s.priceTba)                         return 'price still TBA';
+    if (!(s.price > 0))                     return 'no price';
+    if (!(s.litres > 0))                    return 'no litres';
+    if (!String(s.deliveryNote||'').trim()) return 'no delivery note';
+    return null;
+  }
+  function xeroReady(){ return (allSales||[]).filter(s => xeroWhyNot(s) === null); }
+
+  function xeroRefreshCount(){
+    const el = document.getElementById('xero-count');
+    if (!el) return;
+    const n = xeroReady().length;
+    el.textContent = n ? '(' + n + ')' : '';
+  }
+
+  async function xeroLoad(){
+    try{
+      const {data,error} = await sb.from('xero_settings')
+        .select('account_code,tax_type').eq('id',1).maybeSingle();
+      if(!error && data) xeroSettings = { account_code:data.account_code||'',
+                                          tax_type:data.tax_type||'' };
+    }catch(e){}
+    try{
+      const {data} = await sb.from('customer_locations').select('invoice_name,app_name');
+      xeroCanon = {};
+      (data||[]).forEach(c => {
+        const inv = String(c.invoice_name||'').trim();
+        if(!inv) return;
+        if(c.app_name) xeroCanon[xNorm(c.app_name)] = inv;
+        xeroCanon[xNorm(inv)] = inv;
+      });
+    }catch(e){}
+  }
+
+  // RFC4180. Every Description holds "10,000 litres", so the quoting is not
+  // optional - one unescaped comma shifts every later column by one.
+  function xeroCell(v){
+    const t = (v == null ? '' : String(v));
+    return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g,'""') + '"' : t;
+  }
+  // dd/mm/yyyy, built from the string. NOT toISOString(), which converts to
+  // UTC first and in Harare lands on the day before.
+  function xeroDate(ymd){
+    if(!ymd) return '';
+    const p = String(ymd).split('T')[0].split('-');
+    return p.length === 3 ? p[2]+'/'+p[1]+'/'+p[0] : '';
+  }
+
+  function xeroRowFor(s){
+    const dn = String(s.deliveryNote||'').trim();
+    const r = {};
+    XERO_HEADER.forEach(h => { r[h] = ''; });
+    r['*ContactName']   = xeroContactName(s);
+    /* The invoice number is deliberately LEFT BLANK.
+       This is an import, not an API call, so any number written here would
+       sit outside the sequence Xero is already running - and Xero rejects a
+       number it has already used, so a clash is a failed import rather than
+       a quiet mistake. Xero's own numbering stays in charge.
+       The delivery note goes in Reference instead: that is the field that
+       ties the Xero invoice back to the load that was delivered.
+       Decided with Tom, 15 Dec 2026. */
+    r['*InvoiceNumber'] = '';
+    r['Reference']      = dn;
+    r['*InvoiceDate']   = xeroDate(s.deliveryDate || s.date);
+    r['*DueDate']       = xeroDate(s.paymentDue || s.deliveryDate || s.date);
+    r['*Description']   = [s.fuelType || 'Fuel',
+                           (s.litres||0).toLocaleString('en-GB') + ' litres',
+                           s.location || ''].filter(Boolean).join(' \u2014 ');
+    r['*Quantity']      = String(s.litres || 0);
+    r['*UnitAmount']    = Number(s.price || 0).toFixed(4);
+    r['*AccountCode']   = xeroSettings.account_code;
+    r['*TaxType']       = xeroSettings.tax_type;
+    // Total, TaxAmount and Currency stay blank: Xero computes the first two
+    // and USD is the organisation default.
+    r['TrackingName1']   = s.rep ? 'Rep' : '';
+    r['TrackingOption1'] = s.rep || '';
+    return XERO_HEADER.map(h => xeroCell(r[h])).join(',');
+  }
+  function xeroBuildCsv(rows){
+    return [XERO_HEADER.join(',')].concat(rows.map(xeroRowFor)).join('\r\n') + '\r\n';
+  }
+
+  async function saveDeliveryNote(id, input){
+    const sale = allSales.find(s=>String(s.id)===String(id));
+    const prev = sale ? sale.deliveryNote : '';
+    const next = (input.value||'').trim();
+    if(next === prev) return;
+    input.disabled = true;
+    try{
+      const {error} = await sb.from('sales')
+        .update({ delivery_note_no: next === '' ? null : next }).eq('id', id);
+      if(error) throw error;
+      if(sale) sale.deliveryNote = next;
+      input.style.borderColor = 'var(--green)';
+      setTimeout(()=>{ input.style.borderColor = 'var(--gray-light)'; }, 1200);
+      xeroRefreshCount();
+    }catch(e){
+      alert((e.code === '23505' || /duplicate key/i.test(e.message||''))
+        ? 'Delivery note ' + next + ' is already on another sale.\n\n'
+          + 'Each one becomes a Xero invoice number, so it can only be used once.'
+        : 'Could not save the delivery note \u2014 try again:\n' + e.message);
+      input.value = prev;
+      if(sale) sale.deliveryNote = prev;
+    }finally{ input.disabled = false; }
+  }
+
+  function xeroOpen(){
+    document.getElementById('xero-modal').style.display = 'flex';
+    document.getElementById('xero-body').innerHTML =
+      '<div style="padding:24px;text-align:center;color:var(--gray-text);">Checking\u2026</div>';
+    xeroLoad().then(xeroRender);
+  }
+  function xeroClose(){ document.getElementById('xero-modal').style.display = 'none'; }
+
+  function xStat(label, v){
+    return '<div><div style="font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;'
+         + 'color:var(--gray-text);font-weight:700;">'+label+'</div>'
+         + '<div class="mono" style="font-size:21px;font-weight:700;">'+v+'</div></div>';
+  }
+  function xField(id,label,val,hint){
+    return '<div><label style="display:block;font-size:10.5px;text-transform:uppercase;'
+         + 'letter-spacing:.05em;color:var(--gray-text);font-weight:700;margin-bottom:3px;">'
+         + label+'</label><input id="'+id+'" type="text" value="'+escHtml(val||'')+'"'
+         + ' style="width:130px;padding:7px 9px;border:1px solid var(--gray-light);'
+         + 'border-radius:6px;font-family:var(--mono);font-size:12px;outline:none;">'
+         + '<div style="font-size:10px;color:var(--gray-text);margin-top:2px;">in Xero: '
+         + hint+'</div></div>';
+  }
+
+  function xeroRender(){
+    const all  = allSales || [];
+    const rows = all.filter(s => xeroWhyNot(s) === null);
+    const blocked = all.filter(s => !s.xeroExportedAt && xeroWhyNot(s) !== null
+                                 && s.status !== 'cancelled');
+    xeroBatch = rows;
+
+    const money  = rows.reduce((a,s)=>a+(s.litres||0)*(s.price||0),0);
+    const litres = rows.reduce((a,s)=>a+(s.litres||0),0);
+    const unmatched = rows.filter(xeroUnmatched);
+    const reasons = {};
+    blocked.forEach(s => { const w = xeroWhyNot(s); reasons[w] = (reasons[w]||0)+1; });
+    const needCodes = !xeroSettings.account_code || !xeroSettings.tax_type;
+
+    let h = '<div style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:16px;">'
+      + xStat('Invoices', rows.length)
+      + xStat('Litres', litres.toLocaleString('en-GB'))
+      + xStat('Value', '$'+money.toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2}))
+      + '</div>';
+
+    h += '<div style="border:1px solid '+(needCodes?'var(--red)':'var(--gray-border)')
+      + ';border-radius:9px;padding:12px 14px;margin-bottom:14px;'
+      + (needCodes?'background:var(--red-light);':'')+'">'
+      + '<div style="font-size:12px;font-weight:700;margin-bottom:8px;">'
+      + (needCodes?'&#9888; Xero needs these two codes before anything can be exported':'Xero codes')
+      + '</div><div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;">'
+      + xField('xero-acc','Account code',xeroSettings.account_code,'Accounting &rsaquo; Chart of accounts')
+      + xField('xero-tax','Tax type',xeroSettings.tax_type,'Accounting &rsaquo; Advanced &rsaquo; Tax rates')
+      + '<button onclick="AccountsApp.xeroSaveCodes()" style="padding:8px 14px;border:none;'
+      + 'border-radius:7px;background:var(--blue);color:#fff;font-family:inherit;font-size:12px;'
+      + 'font-weight:700;cursor:pointer;">Save</button></div>'
+      + '<div id="xero-codes-msg" style="font-size:11px;margin-top:7px;"></div></div>';
+
+    if (unmatched.length){
+      h += '<div style="border:1px solid var(--amber);background:var(--amber-light);'
+        + 'border-left-width:4px;border-radius:9px;padding:12px 14px;margin-bottom:14px;">'
+        + '<div style="font-size:12px;font-weight:700;color:var(--amber);margin-bottom:6px;">&#9888; '
+        + unmatched.length+' name'+(unmatched.length===1?' is':'s are')
+        + ' not on the canonical customer list</div>'
+        + '<div style="font-size:11.5px;line-height:1.5;margin-bottom:7px;">Xero matches a contact '
+        + 'by its name. If these do not match a contact in Xero <b>exactly</b>, Xero will create a '
+        + 'brand new one and that customer\u2019s history will be split across two records.</div>'
+        + '<div class="mono" style="font-size:11px;">'
+        + unmatched.slice(0,8).map(s=>'&bull; '+escHtml(s.customer)).join('<br>')
+        + (unmatched.length>8?'<br>&bull; \u2026and '+(unmatched.length-8)+' more':'')
+        + '</div></div>';
+    }
+
+    if (Object.keys(reasons).length){
+      h += '<div style="font-size:11.5px;color:var(--gray-text);margin-bottom:14px;"><b>'
+        + blocked.length+' sale'+(blocked.length===1?'':'s')+' left out:</b> '
+        + Object.keys(reasons).map(k=>reasons[k]+' '+k).join(' &middot; ')+'</div>';
+    }
+
+    if (rows.length){
+      h += '<div style="max-height:230px;overflow:auto;border:1px solid var(--gray-border);'
+        + 'border-radius:9px;margin-bottom:6px;"><table class="tbl" style="margin:0;"><thead><tr>'
+        + '<th>Reference</th><th>Contact name as Xero will see it</th>'
+        + '<th style="text-align:right;">Litres</th><th style="text-align:right;">Value</th>'
+        + '<th>Due</th></tr></thead><tbody>'
+        + rows.map(s => '<tr><td class="mono">'+escHtml(s.deliveryNote)+'</td><td>'
+            + escHtml(xeroContactName(s))
+            + (xeroUnmatched(s)?' <span style="color:var(--amber);font-weight:700;">&#9888;</span>':'')
+            + '</td><td class="mono" style="text-align:right;">'+(s.litres||0).toLocaleString('en-GB')
+            + '</td><td class="mono" style="text-align:right;">$'
+            + ((s.litres||0)*(s.price||0)).toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2})
+            + '</td><td class="mono">'+xeroDate(s.paymentDue||s.deliveryDate||s.date)+'</td></tr>').join('')
+        + '</tbody></table></div>';
+    } else {
+      h += '<div style="padding:22px;text-align:center;color:var(--gray-text);font-size:12.5px;">'
+        + 'Nothing is ready to export.<br>A sale needs to be delivered, have an agreed price '
+        + 'and have a delivery note typed in.</div>';
+    }
+
+    document.getElementById('xero-body').innerHTML = h;
+    const go = document.getElementById('xero-go');
+    go.disabled = !rows.length || needCodes;
+    go.style.opacity = go.disabled ? '.45' : '1';
+    go.style.cursor  = go.disabled ? 'not-allowed' : 'pointer';
+    go.textContent = rows.length
+      ? '\u2193 Download '+rows.length+' invoice'+(rows.length===1?'':'s')
+      : 'Nothing to download';
+  }
+
+  async function xeroSaveCodes(){
+    const acc = (document.getElementById('xero-acc').value||'').trim();
+    const tax = (document.getElementById('xero-tax').value||'').trim();
+    const msg = document.getElementById('xero-codes-msg');
+    msg.style.color = 'var(--gray-text)'; msg.textContent = 'Saving\u2026';
+    try{
+      const {error} = await sb.from('xero_settings')
+        .update({ account_code: acc||null, tax_type: tax||null,
+                  updated_at: new Date().toISOString(),
+                  updated_by: (currentProfile && currentProfile.full_name) || null })
+        .eq('id',1);
+      if(error) throw error;
+      xeroSettings = { account_code:acc, tax_type:tax };
+      xeroRender();
+    }catch(e){
+      msg.style.color = 'var(--red)';
+      msg.textContent = 'Could not save: '+e.message
+        + ' \u2014 only accounts and admin may change these.';
+    }
+  }
+
+  // The file is only handed over AFTER the sales are stamped, so a failed
+  // stamp can never leave a downloaded CSV that looks un-exported.
+  async function xeroDownload(){
+    const rows = xeroBatch.slice();
+    if(!rows.length) return;
+    const go = document.getElementById('xero-go');
+    go.disabled = true; go.textContent = 'Saving\u2026';
+    const stamp = new Date().toISOString();
+    const who = (currentProfile && currentProfile.full_name) || 'Accounts';
+    try{
+      const {error} = await sb.from('sales')
+        .update({ xero_exported_at: stamp, xero_exported_by: who })
+        .in('id', rows.map(s=>s.id));
+      if(error) throw error;
+    }catch(e){
+      alert('The sales could not be marked as exported, so no file was produced.\n\n'
+          + e.message + '\n\nNothing has changed \u2014 try again.');
+      go.disabled = false; xeroRender(); return;
+    }
+    rows.forEach(s => { s.xeroExportedAt = stamp; });
+
+    // \ufeff: without the byte-order mark Excel reads a UTF-8 CSV in the
+    // system codepage and mangles any accented customer name.
+    const blob = new Blob(['\ufeff' + xeroBuildCsv(rows)], {type:'text/csv;charset=utf-8;'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const d = new Date();
+    a.href = url;
+    a.download = 'SalesInvoices-'+d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')
+      + String(d.getDate()).padStart(2,'0')+'-'+rows.length+'.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url), 4000);
+
+    xeroClose(); renderAll(); xeroRefreshCount();
+    alert('Downloaded '+rows.length+' invoice'+(rows.length===1?'':'s')+'.\n\n'
+        + 'In Xero: Business \u203a Invoices \u203a Import, choose the file, and bring them '
+        + 'in as DRAFT so you can check them before approving.');
+  }
+
   return {
     init, onLostSaleSaved,
+    saveDeliveryNote,
+    xeroOpen, xeroClose, xeroSaveCodes, xeroDownload, xeroRefreshCount,
+    xeroWhyNot, xeroContactName, xeroUnmatched, xeroBuildCsv, xeroRowFor,
+    xeroDate, xeroCell, XERO_HEADER,
     switchView, setTrackFilter, sortTrack, renderTracker,
     markCostChecked, markAllCostChecked,
     generateSalesReport,

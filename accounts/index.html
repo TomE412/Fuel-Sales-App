@@ -1194,7 +1194,7 @@ function renderTracker(){
     const dnCell = s.xeroExportedAt
       ? '<span class="mono" style="font-size:11px;" title="Exported to Xero on '
         + fmtDate(String(s.xeroExportedAt).split('T')[0]) + '">'
-        + escHtml(s.deliveryNote || '&mdash;') + ' &#128274;</span>'
+        + (escHtml(s.deliveryNote) || '&mdash;') + ' &#128274;</span>'
       : '<input type="text" value="' + escHtml(s.deliveryNote) + '" placeholder="&mdash;"'
         + ' onchange="saveDeliveryNote(\'' + s.id + '\', this)"'
         + ' style="width:92px;padding:4px 6px;border:1px solid var(--gray-light);'
@@ -1376,8 +1376,16 @@ const XeroExport = (function(){
     const r = {};
     HEADER.forEach(h => { r[h] = ''; });
     r['*ContactName']   = contactNameFor(s);
-    r['*InvoiceNumber'] = dn;                    // the delivery note, as agreed
-    r['Reference']      = dn;                    // and again, where Xero shows it
+    /* The invoice number is deliberately LEFT BLANK.
+       This is an import, not an API call, so any number written here would
+       sit outside the sequence Xero is already running - and Xero rejects a
+       number it has already used, so a clash is a failed import rather than
+       a quiet mistake. Xero's own numbering stays in charge.
+       The delivery note goes in Reference instead: that is the field that
+       ties the Xero invoice back to the load that was delivered.
+       Decided with Tom, 15 Dec 2026. */
+    r['*InvoiceNumber'] = '';
+    r['Reference']      = dn;
     r['*InvoiceDate']   = xeroDate(s.deliveryDate || s.date);
     r['*DueDate']       = xeroDate(s.paymentDue || s.deliveryDate || s.date);
     r['*Description']   = desc;
@@ -1481,7 +1489,7 @@ const XeroExport = (function(){
       h += '<div style="max-height:230px;overflow:auto;border:1px solid var(--gray-border);'
          + 'border-radius:9px;margin-bottom:6px;">'
          + '<table class="tbl" style="margin:0;"><thead><tr>'
-         + '<th>Invoice no.</th><th>Contact name as Xero will see it</th>'
+         + '<th>Reference</th><th>Contact name as Xero will see it</th>'
          + '<th style="text-align:right;">Litres</th><th style="text-align:right;">Value</th>'
          + '<th>Due</th></tr></thead><tbody>'
          + rows.map(s =>
@@ -4711,7 +4719,9 @@ function renderForecastChart(rows){
   <div class="lbox" style="max-width:720px;width:100%;">
     <h2>&#128228; Export to Xero</h2>
     <div class="lsub">
-      Builds Xero&rsquo;s own sales invoice file. Bring it in at
+      Builds Xero&rsquo;s own sales invoice file. The invoice number is left
+      <b>blank</b>, so Xero carries on with its own numbering &mdash; the delivery
+      note goes in the <b>Reference</b> field instead. Bring it in at
       <b>Business &rsaquo; Invoices &rsaquo; Import</b>, as <b>DRAFT</b>, so you can
       check each one before approving it.
     </div>

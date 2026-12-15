@@ -88,12 +88,16 @@ test('every column Xero marks required is filled in', async ({ page }) => {
   console.log(JSON.stringify(out.byName, null, 1));
   expect(out.lineCount).toBe(2);                       // header + one invoice
 
-  // The nine required ones must all carry a value.
-  for (const col of ['*ContactName','*InvoiceNumber','*InvoiceDate','*DueDate',
+  for (const col of ['*ContactName','*InvoiceDate','*DueDate',
                      '*Description','*Quantity','*UnitAmount']) {
     expect(out.byName[col], col + ' was left blank').toBeTruthy();
   }
-  expect(out.byName['*InvoiceNumber']).toBe('DN-4471');   // the delivery note
+  // *InvoiceNumber is left EMPTY on purpose, even though Xero's template
+  // marks it required. This is an import, so a number invented here would
+  // sit outside the sequence Xero is already running, and Xero rejects a
+  // number it has used before - a clash would fail the whole import. Xero
+  // keeps its own numbering; the delivery note is the Reference instead.
+  expect(out.byName['*InvoiceNumber']).toBe('');
   expect(out.byName['Reference']).toBe('DN-4471');
   expect(out.byName['*Quantity']).toBe('10000');
   expect(out.byName['*UnitAmount']).toBe('1.4200');
@@ -186,4 +190,150 @@ test('the description names the product, the litres and where it went', async ({
   expect(desc).toContain('Diesel');
   expect(desc).toContain('10,000 litres');
   expect(desc).toContain('Marondera');
+});
+
+
+// ---------------------------------------------------------------------------
+// THE SECOND COPY.
+//
+// The same screen lives twice: the standalone Accounts app at /accounts/ and
+// the Accounts tab inside /admin/. An accountant moving between the two must
+// not find one of them quietly different, so every fact the tests above pin
+// down for /accounts/ is pinned down again here for /admin/.
+//
+// These run without signing in: the AccountsApp module is built when the page
+// loads, and every function below is pure - it takes the sale as an argument
+// rather than reading the tracker, so none of them needs live data.
+// ---------------------------------------------------------------------------
+test.describe('the admin copy', () => {
+
+  async function bootAdmin(page){
+    const errs = [];
+    page.on('pageerror', e => errs.push('PAGEERROR: ' + e.message));
+    await page.goto('/admin/');
+    await page.waitForTimeout(2300);
+    await page.evaluate(`window.mkSale = ${SALE};`);
+    return errs;
+  }
+
+  test('/admin/ exports the same header, column for column', async ({ page }) => {
+    const errs = await bootAdmin(page);
+    const out = await page.evaluate(`({
+      header:   AccountsApp.XERO_HEADER.join(','),
+      count:    AccountsApp.XERO_HEADER.length,
+      required: AccountsApp.XERO_HEADER.filter(h => h[0] === '*').length
+    })`);
+    expect(out.header).toBe(XERO_TEMPLATE_HEADER);
+    expect(out.count).toBe(29);
+    expect(out.required).toBe(9);
+    expect(errs).toEqual([]);
+  });
+
+  test('/admin/ builds a byte-identical invoice row', async ({ page }) => {
+    const errs = await bootAdmin(page);
+    const raw = await page.evaluate('AccountsApp.xeroBuildCsv([ mkSale() ])');
+    const lines = raw.trim().split('\r\n');
+    const head  = parseCsvLine(lines[0]);
+    const cells = parseCsvLine(lines[1]);
+    const byName = {};
+    head.forEach((h,i) => { byName[h] = cells[i]; });
+    console.log(JSON.stringify(byName, null, 1));
+
+    expect(lines.length).toBe(2);
+    expect(byName['*InvoiceNumber']).toBe('');       // Xero numbers it
+    expect(byName['Reference']).toBe('DN-4471');     // the delivery note
+    expect(byName['*InvoiceDate']).toBe('12/12/2026');
+    expect(byName['*DueDate']).toBe('26/12/2026');
+    expect(byName['*Quantity']).toBe('10000');
+    expect(byName['*UnitAmount']).toBe('1.4200');
+    expect(byName['*Description']).toContain('10,000 litres');
+    expect(byName['Total']).toBe('');
+    expect(byName['TaxAmount']).toBe('');
+    expect(byName['Currency']).toBe('');
+    expect(errs).toEqual([]);
+  });
+
+  test('/admin/ leaves out exactly the same sales, for the same reasons', async ({ page }) => {
+    const errs = await bootAdmin(page);
+    const out = await page.evaluate(`(() => {
+      const cases = {
+        ready:           mkSale(),
+        alreadyExported: mkSale({ xeroExportedAt: '2026-12-14T10:00:00Z' }),
+        notDelivered:    mkSale({ status: 'pending' }),
+        priceTba:        mkSale({ priceTba: true, price: 0 }),
+        noPrice:         mkSale({ price: 0 }),
+        noLitres:        mkSale({ litres: 0 }),
+        noDeliveryNote:  mkSale({ deliveryNote: '' }),
+        blankNote:       mkSale({ deliveryNote: '   ' })
+      };
+      const o = {};
+      for (const k in cases) o[k] = AccountsApp.xeroWhyNot(cases[k]);
+      return o;
+    })()`);
+    console.log(JSON.stringify(out, null, 1));
+    expect(out.ready).toBeNull();
+    expect(out.alreadyExported).toBe('already sent to Xero');
+    expect(out.notDelivered).toBe('not delivered yet');
+    expect(out.priceTba).toBe('price still TBA');
+    expect(out.noPrice).toBe('no price');
+    expect(out.noLitres).toBe('no litres');
+    expect(out.noDeliveryNote).toBe('no delivery note');
+    expect(out.blankNote).toBe('no delivery note');
+    expect(errs).toEqual([]);
+  });
+
+  test('/admin/ quotes commas and does not slip a day in Harare', async ({ page }) => {
+    const errs = await bootAdmin(page);
+    const out = await page.evaluate(`({
+      quoted: AccountsApp.xeroCell('Bob "Big" Co'),
+      comma:  AccountsApp.xeroRowFor(mkSale({ customer: 'Grainco (Private) Limited, Harare' })),
+      dates: [ AccountsApp.xeroDate('2026-12-12'),
+               AccountsApp.xeroDate('2026-12-12T00:00:00+02:00'),
+               AccountsApp.xeroDate('') ]
+    })`);
+    console.log(JSON.stringify(out.dates));
+    expect(out.quoted).toBe('"Bob ""Big"" Co"');
+    expect(out.comma).toContain('"Grainco (Private) Limited, Harare"');
+    expect(out.dates[0]).toBe('12/12/2026');
+    expect(out.dates[1]).toBe('12/12/2026');   // not 11/12/2026
+    expect(out.dates[2]).toBe('');
+    expect(errs).toEqual([]);
+  });
+
+  // Markup parity. A column added to one tracker and not the other is the
+  // failure mode this catches - the two files are edited separately.
+  test('both trackers carry the delivery-note column and the export button', async ({ page }) => {
+    for (const app of ['/accounts/', '/admin/']) {
+      await page.goto(app);
+      await page.waitForTimeout(2300);
+      const out = await page.evaluate(() => {
+        const src = document.documentElement.outerHTML;
+        const tbl = [...document.querySelectorAll('table')]
+          .find(t => t.querySelector('#track-body'));
+        const heads = tbl ? [...tbl.querySelectorAll('thead th')].length : 0;
+        const empty = tbl ? tbl.querySelector('#track-body td[colspan]') : null;
+        return {
+          dnHeader: !!document.querySelector('th[data-k="deliveryNote"]'),
+          button:   !!document.getElementById('xero-btn'),
+          counter:  !!document.getElementById('xero-count'),
+          modal:    !!document.getElementById('xero-modal'),
+          body:     !!document.getElementById('xero-body'),
+          heads:    heads,
+          colspan:  empty ? Number(empty.getAttribute('colspan')) : null,
+          fetches:  src.includes('delivery_note_no,xero_exported_at')
+        };
+      });
+      console.log(app + ' ' + JSON.stringify(out));
+      expect(out.dnHeader, app + ' needs the Del. note column').toBe(true);
+      expect(out.button,   app + ' needs the export button').toBe(true);
+      expect(out.counter,  app + ' needs the ready counter').toBe(true);
+      expect(out.modal,    app + ' needs the export modal').toBe(true);
+      expect(out.body,     app + ' needs the modal body').toBe(true);
+      expect(out.fetches,  app + ' must fetch the two new columns').toBe(true);
+      // The placeholder row must span the whole table, or the "no sales"
+      // message sits under the first few columns with a ragged edge.
+      expect(out.colspan, app + ' colspan must match the header count')
+        .toBe(out.heads);
+    }
+  });
 });
