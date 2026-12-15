@@ -444,3 +444,10 @@ save says: "Could not save: relation \"public.alert_settings\" does not exist"
 [106/432] [chromium] › customer-report.spec.js:68:3 › Accounts — customer sales report › it refuses to run without a customer, and rejects a name not in the list
 [107/432] [chromium] › customer-report.spec.js:82:3 › Accounts — customer sales report › a From month later than To is caught before any query runs
 [108/432] [chromium] › customer-report.spec.js:128:3 › Accounts — customer sales report › one pick catches every spelling, and nobody else is counted
+[109/432] [chromium] › customer-report.spec.js:139:3 › Accounts — customer sales report › TBA sales show as TBA and stay out of the money total
+[110/432] [chromium] › customer-report.spec.js:153:3 › Accounts — customer sales report › the total row adds up to the rows above it
+[111/432] [chromium] › customer-report.spec.js:167:3 › Accounts — customer sales report › dates read as DD/MM/YYYY in Harare, not shifted a day
+[112/432] [chromium] › customer-report.spec.js:178:3 › Accounts — customer sales report › a customer with nothing in the period says so instead of an empty table
+[113/432] [chromium] › customer-report.spec.js:186:3 › Accounts — customer sales report › the Excel button only appears once there is something to download
+[114/432] [chromium] › customer-report.spec.js:195:3 › Accounts — customer sales report › a real customer from the live list generates without errors
+[115/432] [chromium] › daily-summary.spec.js:4:3 › /accounts/ has the daily summary report
