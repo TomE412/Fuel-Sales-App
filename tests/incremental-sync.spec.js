@@ -14,6 +14,7 @@
 
 const { test, expect } = require('@playwright/test');
 const { realErrors } = require('./known-noise');
+const { MAKE_DASHBOARD_LIVE } = require('./dash-live');
 
 const HELPERS = `
   window.__calls = [];      // every query the page built
@@ -62,6 +63,15 @@ const HELPERS = `
   };
 
   window.lastCalls = function(n){ return window.__calls.slice(-n); };
+  // Pick calls by SHAPE, never by position. The key-only reconcile adds
+  // its own id-only sweep to this list, so an index-based assertion breaks
+  // the moment the sync gains a step (it did, on 15 Dec 2026).
+  window.salesPoll = function(){
+    return window.__calls.filter(c => c.table === 'sales' && c.cols !== 'id' && !c.inCol).pop() || null;
+  };
+  window.salesSweep = function(){
+    return window.__calls.filter(c => c.table === 'sales' && c.cols === 'id').pop() || null;
+  };
   window.clearCalls = function(){ window.__calls = []; };
 `;
 
@@ -75,6 +85,7 @@ async function boot(page){
   await page.evaluate(`
     stubSb();
     resetSync();
+    ${MAKE_DASHBOARD_LIVE}
     window.__sales = [ mkSale(1,'Alpha','2026-11-26T08:00:00+02:00'),
                        mkSale(2,'Beta', '2026-11-26T09:00:00+02:00') ];
     window.__assign = [];
@@ -90,15 +101,15 @@ test('the first poll is a full load, the second asks only what changed', async (
 
   await page.evaluate(`clearCalls(); fetchData()`);
   await page.waitForTimeout(250);
-  let calls = await page.evaluate('lastCalls(2)');
-  expect(calls[0].table).toBe('sales');
-  expect(calls[0].gte.updated_at).toBeUndefined();          // full
-  expect(calls[0].gte.sale_date).toBeTruthy();              // still windowed
+  let poll = await page.evaluate('salesPoll()');
+  expect(poll.table).toBe('sales');
+  expect(poll.gte.updated_at).toBeUndefined();            // full
+  expect(poll.gte.sale_date).toBeTruthy();                // still windowed
 
   await page.evaluate(`clearCalls(); fetchData()`);
   await page.waitForTimeout(250);
-  calls = await page.evaluate('lastCalls(2)');
-  expect(calls[0].gte.updated_at).toBe('2026-11-26T09:00:00+02:00');  // newest seen
+  poll = await page.evaluate('salesPoll()');
+  expect(poll.gte.updated_at).toBe('2026-11-26T09:00:00+02:00');  // newest seen
   expect(realErrors(errs)).toEqual([]);
 });
 
@@ -149,22 +160,32 @@ test('a new order arrives on the next poll', async ({ page }) => {
   expect(realErrors(errs)).toEqual([]);
 });
 
-test('a DELETED sale survives an incremental poll but dies on the full reload', async ({ page }) => {
+test('a DELETED sale survives an incremental poll but dies on the reconcile', async ({ page }) => {
+  // Rewritten 15 Dec 2026. This used to assert that a deleted sale died on
+  // the ten-minute FULL RELOAD. The full reload is now a six-hourly
+  // long-stop and the key-only reconcile does this job instead, on a
+  // five-minute cycle - so a deleted sale now disappears sooner AND for a
+  // fraction of the bytes. See reconcile-sync.spec.js.
   const errs = await boot(page);
   await page.evaluate(`fetchData()`);
   await page.waitForTimeout(250);
 
-  // Beta is deleted. An incremental poll cannot possibly know.
-  await page.evaluate(`window.__sales = window.__sales.filter(s => s.id !== 2); fetchData();`);
-  await page.waitForTimeout(250);
+  // Beta is deleted. An incremental poll on its own cannot possibly know.
+  await page.evaluate(`
+    window.__sales = window.__sales.filter(s => s.id !== 2);
+    SYNC.sales.lastReconcile = Date.now();   // not due yet
+    fetchData();
+  `);
+  await page.waitForTimeout(300);
   expect(await page.evaluate('allSales.length')).toBe(2);   // still there, as expected
 
-  // Ten minutes pass: the reconcile runs and it goes.
-  await page.evaluate(`SYNC.sales.lastFull = Date.now() - (11*60*1000); clearCalls(); fetchData();`);
-  await page.waitForTimeout(250);
+  // Five minutes pass: the key-only sweep runs and Beta goes.
+  await page.evaluate(`SYNC.sales.lastReconcile = 0; clearCalls(); fetchData();`);
+  await page.waitForTimeout(350);
 
-  const calls = await page.evaluate('lastCalls(2)');
-  expect(calls[0].gte.updated_at).toBeUndefined();          // a real full load
+  const sweep = await page.evaluate('salesSweep()');
+  expect(sweep, 'no id-only sweep ran').toBeTruthy();
+  expect(sweep.cols).toBe('id');                            // cheap, not the whole row
   expect(await page.evaluate('allSales.length')).toBe(1);
   expect(await page.evaluate("allSales[0].customer")).toBe('Alpha');
   expect(realErrors(errs)).toEqual([]);
@@ -183,7 +204,7 @@ test("the watermark comes from the data, not this screen's clock", async ({ page
   // which is why the filter is gte rather than gt.
   await page.evaluate(`clearCalls(); fetchData()`);
   await page.waitForTimeout(250);
-  expect(await page.evaluate('lastCalls(2)[0].gte.updated_at')).toBe('2026-11-26T09:00:00+02:00');
+  expect(await page.evaluate('salesPoll().gte.updated_at')).toBe('2026-11-26T09:00:00+02:00');
   expect(realErrors(errs)).toEqual([]);
 });
 

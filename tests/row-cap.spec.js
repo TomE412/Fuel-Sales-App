@@ -15,6 +15,7 @@
 // that pages wrongly; counting the rows that actually arrive does not.
 
 const { test, expect } = require('@playwright/test');
+const { MAKE_DASHBOARD_LIVE } = require('./dash-live');
 const fs = require('fs');
 const path = require('path');
 
@@ -138,6 +139,10 @@ test('/admin/ the Sales tracker query goes through that helper', async () => {
 
 test('/dashboard/ the wall board loads every sale, not the first 1000', async ({ page }) => {
   await boot(page, '/dashboard/');
+
+  // The dashboard's pollers now no-op unless the board is actually live,
+  // so the harness has to say so before driving fetchData() by hand.
+  await page.evaluate(MAKE_DASHBOARD_LIVE);
 
   const out = await page.evaluate(async () => {
     installCappedSales(1001);
