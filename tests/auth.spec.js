@@ -33,16 +33,35 @@ test.describe('admin app — logged in as admin', () => {
       // would be just as wrong, because it would fail for an administrator
       // without the flag. So assert the RULE instead.
       const tabs = page.locator('.admin-tab');
-      await expect(tabs.nth(0)).toContainText('Overview');
-      await expect(tabs.nth(1)).toContainText('Accounts');
-      await expect(tabs.nth(2)).toContainText('Logistics');
-      await expect(tabs.nth(3)).toContainText('Sales');
 
-      // `canManageUsers` is a top-level `let`, which is NOT a window property
-      // - a bare name reaches it, `window.canManageUsers` does not.
+      // The comment above warned that a hard count would be wrong, and then
+      // hard-coded 5 anyway - which is exactly what broke when the Supply tab
+      // shipped on 14 Dec 2026 (6 tabs, not 5). So derive the expectation
+      // from the app's OWN section list instead of restating it here. A
+      // seventh tab now needs no change to this test.
+      //
+      // `SECTIONS` and `canManageUsers` are top-level `let`/`const`, which
+      // are NOT window properties - a bare name reaches them,
+      // `window.canManageUsers` does not.
+      const expected = await page.evaluate(() =>
+        SECTIONS
+          .filter(s => s.roles.includes(myRole) && (!s.flag || canManageUsers))
+          .map(s => ({ key: s.key, label: s.label })));
+
+      await expect(tabs).toHaveCount(expected.length);
+      // The nav must be in the section list's own order, not just the same
+      // set. A tab carries nothing but its label, so match on that.
+      const onScreen = await tabs.allTextContents();
+      expect(onScreen.map(t => t.trim())).toEqual(expected.map(s => s.label));
+
+      // An administrator must always get these four, whatever else is added.
+      const keys = expected.map(s => s.key);
+      expect(keys).toEqual(expect.arrayContaining(
+        ['overview', 'accounts', 'logistics', 'sales']));
+
+      // People is gated on the flag, never on the role alone.
       const mayManage = await page.evaluate(() => canManageUsers);
-      await expect(tabs).toHaveCount(mayManage ? 5 : 4);
-      if (mayManage) await expect(tabs.nth(4)).toContainText('People');
+      expect(keys.includes('people')).toBe(mayManage);
     });
 
   test('Overview section loads real data with no console errors', async ({ page }) => {
