@@ -451,3 +451,81 @@ save says: "Could not save: relation \"public.alert_settings\" does not exist"
 [113/432] [chromium] › customer-report.spec.js:186:3 › Accounts — customer sales report › the Excel button only appears once there is something to download
 [114/432] [chromium] › customer-report.spec.js:195:3 › Accounts — customer sales report › a real customer from the live list generates without errors
 [115/432] [chromium] › daily-summary.spec.js:4:3 › /accounts/ has the daily summary report
+[chromium] › daily-summary.spec.js:4:3 › /accounts/ has the daily summary report
+/accounts/ panels: {"daily":"","monthly":"none","perf":"none"}
+
+[116/432] [chromium] › daily-summary.spec.js:4:3 › /admin/ has the daily summary report
+[117/432] [chromium] › daily-summary.spec.js:31:1 › the WhatsApp text reads correctly
+[chromium] › daily-summary.spec.js:4:3 › /admin/ has the daily summary report
+/admin/ panels: {"daily":"","monthly":"none","perf":"none"}
+
+[118/432] [chromium] › dashboard-pin.spec.js:22:1 › a stranger with no session still gets email and password
+[chromium] › daily-summary.spec.js:31:1 › the WhatsApp text reads correctly
+
+*SKELSEE — DAILY SALES*
+Friday 09 October 2026
+
+1. *Khaya Cement Limited*
+   40,000 L diesel @ $1.770 = $70,800
+   Goromonzi · Tom Eager
+
+2. *Broylay Investments (Pvt) Ltd*
+   15,000 L diesel @ price TBA
+   Nyabira · Molly Gwatidah
+
+3. *Khaya Cement Limited*
+   5,000 L petrol @ $1.800 = $9,000
+   Goromonzi · Tom Eager
+
+————————————
+*TOTAL: 60,000 L*
+*Value: $79,800*  (1 at price TBA, not counted)
+3 sales · 2 customers
+
+
+[119/432] [chromium] › dashboard-pin.spec.js:35:1 › the lock screen exists and covers the board completely
+[chromium] › dashboard-pin.spec.js:22:1 › a stranger with no session still gets email and password
+{"auth":true,"lock":false,"board":false,"boardCovered":null}
+
+[120/432] [chromium] › dashboard-pin.spec.js:59:1 › the right PIN unlocks, the wrong one does not
+[chromium] › dashboard-pin.spec.js:35:1 › the lock screen exists and covers the board completely
+{
+ "active": true,
+ "position": "fixed",
+ "zIndex": "300",
+ "display": "flex",
+ "prompt": "Enter Marshal’s PIN to continue",
+ "keys": 12
+}
+
+[121/432] [chromium] › dashboard-pin.spec.js:86:1 › five wrong tries locks the keypad for 30 seconds
+[chromium] › dashboard-pin.spec.js:59:1 › the right PIN unlocks, the wrong one does not
+{
+ "afterWrong": true,
+ "errText": "Incorrect PIN — 4 attempts remaining",
+ "afterRight": false
+}
+
+[122/432] [chromium] › dashboard-pin.spec.js:119:1 › the lock button puts the board away on demand
+[chromium] › dashboard-pin.spec.js:86:1 › five wrong tries locks the keypad for 30 seconds
+{
+ "lockedOut": true,
+ "secs": 29,
+ "stillLocked": true,
+ "timer": "Too many attempts — try again in 30s"
+}
+
+[123/432] [chromium] › dashboard-pin.spec.js:136:1 › settings warns while the PIN is still the default
+[chromium] › dashboard-pin.spec.js:119:1 › the lock button puts the board away on demand
+{"beforeLock":false,"afterLock":true,"buttonOnPage":true}
+
+[124/432] [chromium] › dashboard-pin.spec.js:160:1 › a new PIN must be six digits, match, and not be the default
+[chromium] › dashboard-pin.spec.js:136:1 › settings warns while the PIN is still the default
+{
+ "warned": "Still set to 123456 — anybody who knows that can unlock this screen. Change it.",
+ "after": "Set for Marshal Mukombochoto on this screen.",
+ "msg": "PIN changed on this screen.",
+ "stored": "246810"
+}
+
+[125/432] [chromium] › delivery-board.spec.js:36:1 › the board is one list, soonest first, and nothing ages off it
