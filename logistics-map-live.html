@@ -537,17 +537,71 @@ function addReorderToRun(name, litres){
 }
 
 // ---- AUTH ----
+// This page's own sign-in box has always said "ops / admin sign in", but
+// until 15 Dec 2026 nothing actually checked the role: ANY valid login got
+// in, and the page then handed over the whole customer book (229 sites),
+// the prospect list and the reorder pipeline. Proved with a rep account.
+// The front door below mirrors the Ops Planner exactly, and shares its
+// 'ops' app_access entry, so the People page already governs this page.
+const APP_DEFAULTS = {
+  rep:      ['sales','admin'],
+  ops:      ['sales','ops','dashboard','admin'],
+  accounts: ['sales','accounts','admin'],
+  admin:    ['sales','accounts','ops','dashboard','admin'],
+};
+const THIS_APP = 'ops';
+function appDoorRefusal(profile){
+  if (!profile) return 'We could not read your profile. Try again in a moment.';
+  if (profile.active === false) return 'This login has been switched off. Speak to Tom.';
+  const list = Array.isArray(profile.app_access)
+    ? profile.app_access
+    : (APP_DEFAULTS[profile.role] || []);
+  if (list.indexOf(THIS_APP) === -1) {
+    return 'You have not been given access to this app. Speak to Tom.';
+  }
+  return null;
+}
+
+// Returns null when the person may come in, otherwise the reason to show.
+async function doorCheck(userId){
+  let p;
+  try{
+    const r = await sb.from('profiles')
+      .select('full_name,role,app_access,active')
+      .eq('id', userId).single();
+    p = r.data;
+  }catch(e){
+    return 'Signed in, but your profile would not load. Try again in a moment.';
+  }
+  if(!p || !['ops','admin'].includes(p.role)) return 'Access denied \u2014 ops or admin only.';
+  return appDoorRefusal(p);
+}
+
 async function tryExistingSession(){
   const {data:{session}}=await sb.auth.getSession();
-  if(session){ await afterLogin(); }
+  if(!session) return;
+  // A remembered session is NOT a permission. Check the role every load,
+  // or a rep who ever signed in here stays in for the life of the token.
+  const refused = await doorCheck(session.user.id);
+  if(refused){
+    await sb.auth.signOut();
+    document.getElementById('loginErr').textContent = refused;
+    return;
+  }
+  await afterLogin();
 }
 async function doLogin(){
   const btn=document.getElementById('loginBtn'), err=document.getElementById('loginErr');
   btn.disabled=true; err.textContent='';
   const email=document.getElementById('email').value.trim();
   const password=document.getElementById('password').value;
-  const {error}=await sb.auth.signInWithPassword({email,password});
+  const {data,error}=await sb.auth.signInWithPassword({email,password});
   if(error){ err.textContent=error.message; btn.disabled=false; return; }
+  const refused = await doorCheck(data.user.id);
+  if(refused){
+    await sb.auth.signOut();
+    err.textContent = refused; btn.disabled=false; return;
+  }
   await afterLogin();
 }
 async function afterLogin(){
