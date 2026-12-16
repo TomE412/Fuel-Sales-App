@@ -1340,6 +1340,7 @@ font-family:var(--mono);margin-bottom:5px;}
               <table class="tbl">
                 <thead>
                   <tr>
+                    <th data-k="id" onclick="AccountsApp.sortTrack('id')">Order</th>
                     <th data-k="date" onclick="AccountsApp.sortTrack('date')">Ordered</th>
                     <th data-k="deliveryDate" onclick="AccountsApp.sortTrack('deliveryDate')">Delivery</th>
                     <th data-k="customer" onclick="AccountsApp.sortTrack('customer')">Customer</th>
@@ -1355,7 +1356,7 @@ font-family:var(--mono);margin-bottom:5px;}
                   </tr>
                 </thead>
                 <tbody id="track-body">
-                  <tr><td colspan="12" class="empty-msg">Loading...</td></tr>
+                  <tr><td colspan="13" class="empty-msg">Loading...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -5325,7 +5326,7 @@ const AccountsApp = (() => {
          11 Dec 2026. id breaks ties so offset paging cannot repeat or skip a
          row between pages. */
       const data = await perfFetchAll(()=>sb.from('sales')
-        .select('id,sale_date,delivery_date,payment_due,payment_term,customer,location,litres,price_per_litre,cost_price,price_tba,fuel_type,rep_name,status,paid,notes,delivered_at,cost_check_at,cost_check_by,cost_special,round_trip,route_url,route_url_at,route_url_by,distance_km,delivery_note_no,invoice_no,xero_exported_at,xero_unlocked_at')
+        .select('id,sale_date,delivery_date,payment_due,payment_term,customer,location,litres,price_per_litre,cost_price,price_tba,fuel_type,rep_name,status,paid,notes,delivered_at,cost_check_at,cost_check_by,cost_special,round_trip,route_url,route_url_at,route_url_by,distance_km,delivery_note_no,invoice_no,xero_exported_at,xero_unlocked_at,edited_at,edited_by,edit_log')
         .gte('sale_date',localISO(fromDate))
         .order('payment_due',{ascending:true})
         .order('id',{ascending:true}));
@@ -5363,6 +5364,9 @@ const AccountsApp = (() => {
         invoiceNo:s.invoice_no||'',
         xeroExportedAt:s.xero_exported_at||null,
         xeroUnlockedAt:s.xero_unlocked_at||null,
+        editedAt:s.edited_at||null,
+        editedBy:s.edited_by||'',
+        editLog:s.edit_log||'',
         status:s.status
       }));
       // Save fresh data for offline use
@@ -5459,7 +5463,10 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
     const q = (document.getElementById('track-search')?.value||'').toLowerCase().trim();
 
     let rows = allSales.filter(s=>{
-      if(q && !(s.customer||'').toLowerCase().includes(q)) return false;
+      // Searchable by order number as well as customer, since the number is
+      // the thing people quote down the phone.
+      if(q && !(s.customer||'').toLowerCase().includes(q)
+           && !String(s.id).includes(q.replace('#',''))) return false;
       if(trackFilter==='pending')   return s.status !== 'delivered';
       if(trackFilter==='delivered') return s.status === 'delivered';
       if(trackFilter==='tba')       return !!s.priceTba;
@@ -5480,7 +5487,7 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
     const k = trackSort.key, dir = trackSort.dir;
     rows.sort((a,b)=>{
       let av=a[k], bv=b[k];
-      if(k==='value'||k==='litres'||k==='price'||k==='cost') return ((av||0)-(bv||0))*dir;
+      if(k==='id'||k==='value'||k==='litres'||k==='price'||k==='cost') return ((av||0)-(bv||0))*dir;
       av=(av||'')+''; bv=(bv||'')+'';
       return av<bv?-dir:av>bv?dir:0;
     });
@@ -5516,12 +5523,16 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
 
     const body = document.getElementById('track-body');
     if(!rows.length){
-      body.innerHTML = '<tr><td colspan="12" class="empty-msg">'+
+      body.innerHTML = '<tr><td colspan="13" class="empty-msg">'+
         (q?'No sale matches that search.':'No sales to show.')+'</td></tr>';
       return;
     }
 
     body.innerHTML = rows.map(s=>{
+      // Locked = already written into a Xero file. Nothing a Xero invoice was
+      // built from may be edited while locked, figures included, or the
+      // invoice there and the sale here quietly stop agreeing.
+      const locked = isLocked(s);
       const delivered = s.status === 'delivered';
       const statusPill = delivered
         ? '<span class="tpill" style="background:var(--green-light);color:var(--green-dark);">delivered</span>'
@@ -5529,9 +5540,15 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
       const fuelPill = s.fuelType
         ? '<span class="pill '+(s.fuelType==='Petrol'?'p-petrol':s.fuelType==='Paraffin'?'p-paraffin':'p-diesel')+'">'+s.fuelType+'</span>'
         : '<span style="color:var(--gray-text);">&mdash;</span>';
-      const priceCell = s.priceTba
-        ? '<span style="color:var(--amber);font-weight:700;">TBA</span>'
-        : '$'+(s.price||0).toFixed(3);
+      const litresCell = locked
+        ? (s.litres||0).toLocaleString()
+        : numBox(s, 'litres', (s.litres||0), 70, 'var(--gray-light)', '0');
+      const priceCell = locked
+        ? (s.priceTba
+            ? '<span style="color:var(--amber);font-weight:700;">TBA</span>'
+            : '$'+(s.price||0).toFixed(3))
+        : numBox(s, 'price', s.priceTba ? '' : (s.price||0).toFixed(3), 64,
+                 s.priceTba ? 'var(--amber)' : 'var(--gray-light)', 'TBA');
       // BELOW COST. A rep swapping the sell and cost prices is the error this
     // catches: it happened once, and the invoice went out before anyone saw it.
     const costKnown = s.cost !== null && s.cost !== undefined && !isNaN(s.cost) && s.cost > 0;
@@ -5541,11 +5558,15 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
       ? '<span style="color:#B8860B;font-weight:800;margin-left:4px;" ' +
         'title="Special price granted by supply, not the published cost of the day">&#9733;</span>'
       : '';
-    const costCell = (!costKnown
-      ? '<span style="color:var(--gray-text);" title="No cost price recorded">&mdash;</span>'
-      : (needsCheck
-          ? '<span style="color:var(--red);font-weight:800;">' + money2(s.cost) + '</span>'
-          : money2(s.cost))) + specialMark;
+    const costCell = (locked
+      ? (!costKnown
+          ? '<span style="color:var(--gray-text);" title="No cost price recorded">&mdash;</span>'
+          : (needsCheck
+              ? '<span style="color:var(--red);font-weight:800;">' + money2(s.cost) + '</span>'
+              : money2(s.cost)))
+      : numBox(s, 'cost', costKnown ? Number(s.cost).toFixed(3) : '', 64,
+               needsCheck ? 'var(--red)' : 'var(--gray-light)', '\u2014')
+      ) + specialMark;
     const lossPill = needsCheck
       ? '<span class="tpill" style="background:var(--red);color:#fff;font-weight:800;" ' +
         'title="Sale price is below cost price">&#9888; BELOW COST</span>' +
@@ -5579,6 +5600,15 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
               (s.routeBy ? ' <span style="color:var(--gray-text);">added by ' + noteHtml(s.routeBy) + '</span>' : '')
             : '<span style="color:var(--amber);font-weight:700;">&#9888; no route link</span>') +
         '</div>';
+      // A corrected sale carries one small mark, not a line of text: the table
+      // is already dense. Tapping it reads the whole history back.
+      const editMark = s.editedAt
+        ? ' <button type="button" onclick="AccountsApp.showEditLog(\'' + s.id + '\')"'
+          + ' title="This sale has been corrected \u2014 tap to see what changed"'
+          + ' style="background:none;border:0;padding:0 0 0 4px;cursor:pointer;'
+          + 'color:var(--amber);font-size:12px;line-height:1;vertical-align:middle;">'
+          + '&#9998;</button>'
+        : '';
       const notes = s.notes
         ? '<div style="font-size:10px;color:var(--amber);background:var(--amber-light);padding:2px 6px;border-radius:4px;display:inline-block;margin-top:3px;">&#128221; '+noteHtml(s.notes)+'</div>'
         : '';
@@ -5588,7 +5618,6 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
       // Delivery note. Once written into a Xero CSV the note is the Reference
       // on an invoice that now exists in Xero, so it locks rather than letting
       // the two drift apart. The padlock is a BUTTON: see unlockSale below.
-      const locked = isLocked(s);
       const dnCell = locked
         ? '<span class="mono" style="font-size:11px;">'
           + (escHtml(s.deliveryNote) || '&mdash;') + '</span>' + lockBtn(s)
@@ -5617,16 +5646,17 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
           + lockBtn(s);
 
       return '<tr'+(needsCheck?' style="background:var(--red-light);"':'')+'>'+
+        '<td class="mono" style="white-space:nowrap;font-weight:700;">#'+s.id+'</td>'+
         '<td class="mono" style="white-space:nowrap;">'+fmtDate(s.date)+'</td>'+
         '<td class="mono" style="white-space:nowrap;">'+(s.deliveryDate?fmtDate(s.deliveryDate):'<span style="color:var(--gray-text);">&mdash;</span>')+'</td>'+
-        '<td><div style="font-weight:700;">'+escHtml(s.customer)+'</div>'+
+        '<td><div style="font-weight:700;">'+escHtml(s.customer)+editMark+'</div>'+
           '<div style="font-size:10px;color:var(--gray-text);">'+(s.location||'&mdash;')+' &middot; '+(s.rep||'&mdash;')+'</div>'+
         lossPill+
         routePill+
           notes+'</td>'+
         '<td>'+statusPill+'</td>'+
         '<td>'+fuelPill+'</td>'+
-        '<td class="mono" style="text-align:right;">'+(s.litres||0).toLocaleString()+'</td>'+
+        '<td class="mono" style="text-align:right;">'+litresCell+'</td>'+
         '<td class="mono" style="text-align:right;">'+priceCell+'</td>'+
       '<td class="mono" style="text-align:right;">'+costCell+'</td>'+
         '<td class="mono" style="text-align:right;font-weight:700;">'+valueCell+'</td>'+
@@ -7509,6 +7539,168 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
     }finally{ input.disabled = false; }
   }
 
+  /* ---- Correcting a sale's figures ----------------------------------------
+     The litres a rep logs is an ORDER. What gets invoiced is what the truck
+     actually delivered, and the two are not always the same number: a
+     customer who could only take 8,000 of a 10,000 litre load has to be
+     invoiced for 8,000. Same for a cost price the rep never filled in.
+
+     So Litres, Price/L and Cost/L are typed straight into the table, like the
+     delivery note already is. Three deliberate choices:
+
+     - type="text", not type="number". A number input changes its own value on
+       a stray scroll wheel over the table, and these are the figures an
+       invoice is built from.
+     - every change is written into edit_log, newest first, instead of
+       overwriting quietly. Litres and price decide the value of the sale AND
+       the rep's commission, so "it says 8,000 now and nobody knows it ever
+       said 10,000" is not good enough. Nothing is ever deleted.
+     - the rules live in figureChange() with no database and no screen in it,
+       so they can be tested. Getting them wrong is not a cosmetic bug: the
+       database would simply refuse the write.
+
+     A locked sale shows plain figures instead of boxes - its invoice is
+     already in Xero, so changing the numbers here would put the two out of
+     step. The padlock below is how you get at it.
+  ------------------------------------------------------------------------ */
+
+  function numBox(s, field, shown, width, border, ph){
+    return '<input type="text" value="' + escHtml(String(shown)) + '" placeholder="' + ph + '"'
+      + ' onchange="AccountsApp.saveFigure(\'' + s.id + '\',\'' + field + '\',this)"'
+      + ' style="width:' + width + 'px;padding:4px 6px;text-align:right;'
+      + 'border:1px solid ' + border + ';border-radius:5px;'
+      + 'font-family:var(--mono);font-size:11px;outline:none;">';
+  }
+
+  // How a figure reads in the log. An empty price is TBA; an empty cost is
+  // NOT KNOWN, which is a different thing from zero - a zero cost would make
+  // every sale look profitable.
+  function figureText(field, v){
+    if(v === null || v === undefined || v === '')
+      return field === 'price' ? 'TBA' : 'not known';
+    return field === 'litres' ? Number(v).toLocaleString()
+                              : '$' + Number(v).toFixed(3);
+  }
+
+  // Everything the app decides about a typed figure, with nothing live in it:
+  // what it was, what it becomes, which columns move together, and why it is
+  // being refused. The column pairings are not stylistic - each one is a check
+  // constraint in the database that rejects the write if they drift apart.
+  function figureChange(s, field, value){
+    const raw   = String(value == null ? '' : value).replace(/[,$\s]/g, '');
+    const blank = raw === '';
+    const num   = blank ? null : Number(raw);
+    const was   = field === 'litres' ? s.litres
+                : field === 'price'  ? (s.priceTba ? null : s.price)
+                : (s.cost === undefined ? null : s.cost);
+    const out = {
+      field: field,
+      label: field === 'litres' ? 'Litres' : field === 'price' ? 'Price/L' : 'Cost/L',
+      was: was, now: blank ? null : num, blank: blank,
+      bad: null, patch: null, noop: false
+    };
+
+    if(!blank && !isFinite(num)){ out.bad = '"' + value + '" is not a number.'; return out; }
+    if(was === out.now){ out.noop = true; return out; }   // a blur, nothing typed
+
+    if(field === 'litres'){
+      if(blank || !(num > 0))
+        out.bad = 'Litres has to be a number bigger than zero.';
+      else if(num > 40000)
+        out.bad = '40,000 litres is the most the database allows on one sale.';
+      else out.patch = { litres: num };
+
+    } else if(field === 'price'){
+      // "TBA" is price_tba true AND price exactly 0; a real price is price_tba
+      // false AND 1.00-3.00. One check constraint covers both, so the two
+      // columns always move together.
+      if(blank)
+        out.patch = { price_per_litre: 0, price_tba: true };
+      else if(!(num >= 1 && num <= 3))
+        out.bad = 'The price per litre has to be between $1.00 and $3.00.\n\n'
+                + 'Leave the box empty to put the sale back to TBA.';
+      else
+        out.patch = { price_per_litre: num, price_tba: false };
+
+    } else {
+      // Clearing the cost also clears the special-cost star: the database
+      // refuses cost_special with no cost behind it. And any new cost clears
+      // the below-cost sign-off, so the new figure gets looked at rather than
+      // inheriting a tick that was given to a different number.
+      if(blank)
+        out.patch = { cost_price: null, cost_special: false };
+      else if(!(num > 0 && num <= 5))
+        out.bad = 'The cost per litre has to be between $0.01 and $5.00.\n\n'
+                + 'Leave the box empty if the cost is not known yet.';
+      else
+        out.patch = { cost_price: num };
+      if(out.patch){ out.patch.cost_check_at = null; out.patch.cost_check_by = null; }
+    }
+    return out;
+  }
+
+  async function saveFigure(id, field, input){
+    const s = allSales.find(x => String(x.id) === String(id));
+    if(!s) return;
+    const c = figureChange(s, field, input.value);
+    if(c.noop) return;
+    if(c.bad){ alert(c.bad); renderTracker(); return; }
+
+    // Built from local parts, never toISOString(): Harare is UTC+2, so an ISO
+    // date reads as yesterday for the first two hours of every day.
+    const d = new Date();
+    const p2 = v => String(v).padStart(2,'0');
+    const who = (currentProfile && currentProfile.full_name) || 'Accounts';
+    const line = p2(d.getDate()) + '/' + p2(d.getMonth()+1) + '/' + d.getFullYear()
+      + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes())
+      + '  ' + who + '  \u2014  ' + c.label + '  '
+      + figureText(field, c.was) + '  \u2192  ' + figureText(field, c.now);
+
+    const patch = Object.assign({}, c.patch, {
+      edited_at: new Date().toISOString(),      // a stamp, not a shown date
+      edited_by: who,
+      edit_log : line + (s.editLog ? '\n' + s.editLog : '')
+    });
+
+    input.disabled = true;
+    try{
+      const {error} = await sb.from('sales').update(patch).eq('id', id);
+      if(error) throw error;
+      if(field === 'litres')      s.litres = c.now;
+      else if(field === 'price'){ s.priceTba = c.blank; s.price = c.blank ? 0 : c.now; }
+      else {
+        s.cost = c.now;
+        if(c.blank) s.costSpecial = false;
+        s.costCheckAt = null; s.costCheckBy = null;
+      }
+      s.value    = (s.litres||0) * (s.price||0);
+      s.editedAt = patch.edited_at;
+      s.editedBy = patch.edited_by;
+      s.editLog  = patch.edit_log;
+      try{ localStorage.setItem('admin_accounts_cache', JSON.stringify(allSales)); }catch(_){}
+      // Re-rendering IS the confirmation: the Value column, the totals above
+      // the table and the below-cost alarm all move the moment it saves.
+      renderTracker();
+      xeroRefreshCount();
+    }catch(e){
+      // The database's own words, not a guess at them. A check constraint
+      // refusing the write is the one thing the screen cannot predict.
+      alert('That figure was not saved, so nothing has changed.\n\n'
+          + (e.message || e) + '\n\nThe old figure is still on the sale.');
+      renderTracker();
+    }finally{
+      input.disabled = false;
+    }
+  }
+
+  function showEditLog(id){
+    const s = allSales.find(x => String(x.id) === String(id));
+    if(!s) return;
+    alert('Order #' + s.id + '  \u2014  ' + s.customer
+        + '\n\nCorrections, newest first:\n\n'
+        + (s.editLog || '(changed before the log was kept)'));
+  }
+
   /* ---- The padlock --------------------------------------------------------
      A sale written into a Xero file is locked, because the note and number it
      carries are now on a real invoice in Xero and the two must not drift
@@ -7906,6 +8098,7 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
   return {
     init, onLostSaleSaved,
     saveDeliveryNote, saveInvoiceNo, unlockSale, relockSale,
+    saveFigure, showEditLog, numBox, figureChange, figureText,
     isLocked, lockBtn,
     xeroOpen, xeroClose, xeroSaveCodes, xeroDownload, xeroRefreshCount,
     xeroNumberBatch, xeroNextNo, xeroHasNumber,
