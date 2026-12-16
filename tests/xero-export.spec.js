@@ -47,7 +47,7 @@ const SALE = `(over) => Object.assign({
   litres: 10000, price: 1.42, cost: 1.30, value: 14200,
   fuelType: 'Diesel', rep: 'Carrie Watson', status: 'delivered',
   priceTba: false, invoiced: false, deliveryNote: 'DN-4471', invoiceNo: 'INV-1041',
-  xeroExportedAt: null, notes: ''
+  xeroExportedAt: null, xeroUnlockedAt: null, notes: ''
 }, over || {})`;
 
 async function boot(page){
@@ -407,5 +407,115 @@ test.describe('invoice numbering', () => {
     expect(out.hasNone).toBe(false);       // but the download is blocked on this
     expect(out.hasBlank).toBe(false);      // whitespace is not a number
     expect(out.hasOne).toBe(true);
+  });
+});
+
+
+/* ============================ UNLOCK / RE-LOCK ============================
+   A sale that has gone into a Xero file locks, so the delivery note and the
+   invoice number cannot drift away from the invoice now sitting in Xero.
+   During testing - and for a genuine mistake afterwards - it has to be able
+   to come back out.
+
+   The thing being pinned here is that unlocking NEVER erases the export
+   stamp. xero_exported_at stays exactly as it was; a second column says the
+   sale has been let back out. That is what lets a re-lock restore the
+   original date and sender rather than inventing new ones.
+========================================================================== */
+test.describe('unlock and re-lock', () => {
+
+  async function bootAdmin(page){
+    const errs = [];
+    page.on('pageerror', e => errs.push('PAGEERROR: ' + e.message));
+    await page.goto('/admin/');
+    await page.waitForTimeout(2300);
+    await page.evaluate(`window.mkSale = ${SALE};`);
+    return errs;
+  }
+
+  const STAMP = '2026-12-14T10:00:00Z';
+
+  // never exported -> not locked. exported -> locked. exported then
+  // unlocked -> not locked. The export stamp survives all of it.
+  const LOCK_CASES = `(() => {
+    const fresh    = mkSale();
+    const exported = mkSale({ xeroExportedAt: '${STAMP}' });
+    const unlocked = mkSale({ xeroExportedAt: '${STAMP}',
+                              xeroUnlockedAt: '2026-12-16T06:00:00Z' });
+    return {
+      freshLocked:    LOCKED(fresh),
+      exportedLocked: LOCKED(exported),
+      unlockedLocked: LOCKED(unlocked),
+      stampKept:      unlocked.xeroExportedAt,
+      freshBtn:       BTN(fresh),
+      exportedBtn:    BTN(exported),
+      unlockedBtn:    BTN(unlocked),
+      whyFresh:       WHYNOT(fresh),
+      whyExported:    WHYNOT(exported),
+      whyUnlocked:    WHYNOT(unlocked)
+    };
+  })()`;
+
+  function check(out){
+    expect(out.freshLocked).toBe(false);
+    expect(out.exportedLocked).toBe(true);
+    expect(out.unlockedLocked).toBe(false);
+    // The whole point: the record of the export is still there.
+    expect(out.stampKept).toBe(STAMP);
+
+    // A sale that was never exported has no padlock at all.
+    expect(out.freshBtn).toBe('');
+    // Locked: a shut padlock that unlocks, and it says when it went.
+    expect(out.exportedBtn).toContain('unlockSale(');
+    expect(out.exportedBtn).toContain('&#128274;');
+    expect(out.exportedBtn).toContain('14/12/2026');
+    // Unlocked: an open padlock that locks it again.
+    expect(out.unlockedBtn).toContain('relockSale(');
+    expect(out.unlockedBtn).toContain('&#128275;');
+    expect(out.unlockedBtn).not.toContain('unlockSale(');
+
+    // And the export window agrees: an unlocked sale is exportable again.
+    expect(out.whyFresh).toBeNull();
+    expect(out.whyExported).toBe('already sent to Xero');
+    expect(out.whyUnlocked).toBeNull();
+  }
+
+  test('/accounts/ unlocks without losing the export stamp', async ({ page }) => {
+    await boot(page);
+    const out = await page.evaluate(LOCK_CASES
+      .replace(/LOCKED\(/g, 'isLocked(')
+      .replace(/BTN\(/g, 'lockBtn(')
+      .replace(/WHYNOT\(/g, 'XeroExport.whyNot('));
+    console.log(JSON.stringify(out, null, 1));
+    check(out);
+  });
+
+  test('/admin/ behaves identically', async ({ page }) => {
+    const errs = await bootAdmin(page);
+    const out = await page.evaluate(LOCK_CASES
+      .replace(/LOCKED\(/g, 'AccountsApp.isLocked(')
+      .replace(/BTN\(/g, 'AccountsApp.lockBtn(')
+      .replace(/WHYNOT\(/g, 'AccountsApp.xeroWhyNot('));
+    console.log(JSON.stringify(out, null, 1));
+    check(out);
+    expect(errs).toEqual([]);
+  });
+
+  // The padlock has to be reachable. A span with a lock glyph in it is not a
+  // control, and that was the whole bug: there was no way back.
+  test('both trackers wire the padlock to a real button', async ({ page }) => {
+    await boot(page);
+    const acc = await page.evaluate(`typeof unlockSale + ',' + typeof relockSale`);
+    expect(acc).toBe('function,function');
+
+    await bootAdmin(page);
+    const adm = await page.evaluate(
+      `typeof AccountsApp.unlockSale + ',' + typeof AccountsApp.relockSale`);
+    expect(adm).toBe('function,function');
+
+    const html = await page.evaluate(`AccountsApp.lockBtn(
+      mkSale({ xeroExportedAt: '${STAMP}' }))`);
+    expect(html.startsWith('<button')).toBe(true);
+    expect(html).toContain('cursor:pointer');
   });
 });

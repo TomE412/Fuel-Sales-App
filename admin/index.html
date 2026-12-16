@@ -5325,7 +5325,7 @@ const AccountsApp = (() => {
          11 Dec 2026. id breaks ties so offset paging cannot repeat or skip a
          row between pages. */
       const data = await perfFetchAll(()=>sb.from('sales')
-        .select('id,sale_date,delivery_date,payment_due,payment_term,customer,location,litres,price_per_litre,cost_price,price_tba,fuel_type,rep_name,status,paid,notes,delivered_at,cost_check_at,cost_check_by,cost_special,round_trip,route_url,route_url_at,route_url_by,distance_km,delivery_note_no,invoice_no,xero_exported_at')
+        .select('id,sale_date,delivery_date,payment_due,payment_term,customer,location,litres,price_per_litre,cost_price,price_tba,fuel_type,rep_name,status,paid,notes,delivered_at,cost_check_at,cost_check_by,cost_special,round_trip,route_url,route_url_at,route_url_by,distance_km,delivery_note_no,invoice_no,xero_exported_at,xero_unlocked_at')
         .gte('sale_date',localISO(fromDate))
         .order('payment_due',{ascending:true})
         .order('id',{ascending:true}));
@@ -5362,6 +5362,7 @@ const AccountsApp = (() => {
         deliveryNote:s.delivery_note_no||'',
         invoiceNo:s.invoice_no||'',
         xeroExportedAt:s.xero_exported_at||null,
+        xeroUnlockedAt:s.xero_unlocked_at||null,
         status:s.status
       }));
       // Save fresh data for offline use
@@ -5584,16 +5585,19 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
       const due = s.paymentDue
         ? '<div style="font-size:10px;color:var(--gray-text);">due '+fmtDate(s.paymentDue)+'</div>'
         : '';
-      // Delivery note. Once written into a Xero CSV the note IS the Xero
-      // invoice number, so it locks rather than letting the two drift apart.
-      const dnCell = s.xeroExportedAt
-        ? '<span class="mono" style="font-size:11px;" title="Exported to Xero on '
-          + fmtDate(String(s.xeroExportedAt).split('T')[0]) + '">'
-          + (escHtml(s.deliveryNote) || '&mdash;') + ' &#128274;</span>'
+      // Delivery note. Once written into a Xero CSV the note is the Reference
+      // on an invoice that now exists in Xero, so it locks rather than letting
+      // the two drift apart. The padlock is a BUTTON: see unlockSale below.
+      const locked = isLocked(s);
+      const dnCell = locked
+        ? '<span class="mono" style="font-size:11px;">'
+          + (escHtml(s.deliveryNote) || '&mdash;') + '</span>' + lockBtn(s)
         : '<input type="text" value="' + escHtml(s.deliveryNote) + '" placeholder="&mdash;"'
           + ' onchange="AccountsApp.saveDeliveryNote(\'' + s.id + '\', this)"'
-          + ' style="width:92px;padding:4px 6px;border:1px solid var(--gray-light);'
-          + 'border-radius:5px;font-family:var(--mono);font-size:11px;outline:none;">';
+          + ' style="width:92px;padding:4px 6px;border:1px solid '
+          + (s.xeroUnlockedAt ? 'var(--amber)' : 'var(--gray-light)') + ';'
+          + 'border-radius:5px;font-family:var(--mono);font-size:11px;outline:none;">'
+          + lockBtn(s);
 
       // Invoice number. Unlike the delivery note this IS the number Xero
       // files the invoice under, so it carries a unique rule in the database:
@@ -5601,14 +5605,16 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
       // even after that invoice is deleted. Handing the same one over twice
       // burns the number for good, so it is caught here - one box to fix -
       // instead of in Xero as a failed import. Amber border while empty.
-      const invCell = s.xeroExportedAt
+      const invCell = locked
         ? '<span class="mono" style="font-size:11px;font-weight:700;">'
-          + (escHtml(s.invoiceNo) || '&mdash;') + ' &#128274;</span>'
+          + (escHtml(s.invoiceNo) || '&mdash;') + '</span>' + lockBtn(s)
         : '<input type="text" value="' + escHtml(s.invoiceNo) + '" placeholder="&mdash;"'
           + ' onchange="AccountsApp.saveInvoiceNo(\'' + s.id + '\', this)"'
           + ' style="width:92px;padding:4px 6px;border:1px solid '
-          + (String(s.invoiceNo||'').trim() ? 'var(--gray-light)' : 'var(--amber)') + ';'
-          + 'border-radius:5px;font-family:var(--mono);font-size:11px;outline:none;">';
+          + (String(s.invoiceNo||'').trim() && !s.xeroUnlockedAt
+               ? 'var(--gray-light)' : 'var(--amber)') + ';'
+          + 'border-radius:5px;font-family:var(--mono);font-size:11px;outline:none;">'
+          + lockBtn(s);
 
       return '<tr'+(needsCheck?' style="background:var(--red-light);"':'')+'>'+
         '<td class="mono" style="white-space:nowrap;">'+fmtDate(s.date)+'</td>'+
@@ -7355,7 +7361,7 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
   }
 
   function xeroWhyNot(s){
-    if (s.xeroExportedAt)                   return 'already sent to Xero';
+    if (isLocked(s))                        return 'already sent to Xero';
     // status, NOT delivery_date - that column is the PLANNED date and is
     // set long before the truck arrives.
     if (s.status !== 'delivered')           return 'not delivered yet';
@@ -7503,6 +7509,80 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
     }finally{ input.disabled = false; }
   }
 
+  /* ---- The padlock --------------------------------------------------------
+     A sale written into a Xero file is locked, because the note and number it
+     carries are now on a real invoice in Xero and the two must not drift
+     apart. But "locked" is not "beyond reach": a test row, or a genuine
+     mistake, has to be able to come back out.
+
+     Unlocking does NOT erase the export stamp - that record of when the sale
+     went to Xero, and who sent it, is the one an auditor asks for. A second
+     column says "this one has been let back out", so re-locking restores the
+     original stamp exactly as it was. A fresh export clears both.
+  ------------------------------------------------------------------------ */
+
+  function isLocked(s){ return !!s.xeroExportedAt && !s.xeroUnlockedAt; }
+
+  function lockBtn(s){
+    if(!s.xeroExportedAt) return '';        // never exported - nothing to lock
+    const shut = !s.xeroUnlockedAt;
+    return '<button type="button" onclick="AccountsApp.'
+      + (shut ? 'unlockSale' : 'relockSale')
+      + '(\'' + s.id + '\')" title="' + (shut
+          ? 'Sent to Xero on ' + fmtDate(String(s.xeroExportedAt).split('T')[0])
+            + ' \u2014 click to unlock and edit'
+          : 'Unlocked \u2014 back in the export list. Click to lock it again.')
+      + '" style="background:none;border:0;padding:0 0 0 4px;cursor:pointer;'
+      + 'font-size:11px;line-height:1;vertical-align:middle;">'
+      + (shut ? '&#128274;' : '&#128275;') + '</button>';
+  }
+
+  async function unlockSale(id){
+    const sale = allSales.find(s=>String(s.id)===String(id));
+    if(!sale) return;
+    if(!confirm('Unlock ' + (sale.deliveryNote || 'this sale') + '?\n\n'
+      + 'The delivery note and invoice number become editable again, and the '
+      + 'sale goes BACK INTO the export list \u2014 the next download will '
+      + 'include it.\n\nIf it has already been imported into Xero you would be '
+      + 'importing it a second time. Xero refuses an invoice number it has '
+      + 'used, so that import fails rather than duplicating \u2014 but the '
+      + 'number stays used up.')) return;
+    try{
+      const {error} = await sb.from('sales').update({
+        xero_unlocked_at: new Date().toISOString(),
+        xero_unlocked_by: (currentProfile && currentProfile.full_name) || 'Accounts'
+      }).eq('id', id);
+      if(error) throw error;
+      sale.xeroUnlockedAt = new Date().toISOString();
+      renderTracker();
+      xeroRefreshCount();
+    }catch(e){
+      alert('Could not unlock it \u2014 try again:\n' + e.message);
+    }
+  }
+
+  async function relockSale(id){
+    const sale = allSales.find(s=>String(s.id)===String(id));
+    if(!sale) return;
+    // Locking takes the sale back out of the export list. With no invoice
+    // number on it that means it will never appear in a Xero file again -
+    // which is how an invoice gets quietly lost, so it is asked about.
+    if(!String(sale.invoiceNo||'').trim()
+       && !confirm('This sale has no invoice number.\n\nLocking it takes it out '
+         + 'of the export list, so it will not appear in a Xero file again. '
+         + 'Lock it anyway?')) return;
+    try{
+      const {error} = await sb.from('sales')
+        .update({ xero_unlocked_at: null, xero_unlocked_by: null }).eq('id', id);
+      if(error) throw error;
+      sale.xeroUnlockedAt = null;
+      renderTracker();
+      xeroRefreshCount();
+    }catch(e){
+      alert('Could not lock it \u2014 try again:\n' + e.message);
+    }
+  }
+
   function xeroOpen(){
     document.getElementById('xero-modal').style.display = 'flex';
     document.getElementById('xero-body').innerHTML =
@@ -7529,7 +7609,7 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
   function xeroRender(){
     const all  = allSales || [];
     const rows = all.filter(s => xeroWhyNot(s) === null);
-    const blocked = all.filter(s => !s.xeroExportedAt && xeroWhyNot(s) !== null
+    const blocked = all.filter(s => !isLocked(s) && xeroWhyNot(s) !== null
                                  && s.status !== 'cancelled');
     // Sorted by delivery date so a numbered batch runs in the order the fuel
     // actually went out - an invoice sequence that jumps about in time is the
@@ -7781,7 +7861,8 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
     const who = (currentProfile && currentProfile.full_name) || 'Accounts';
     try{
       const {error} = await sb.from('sales')
-        .update({ xero_exported_at: stamp, xero_exported_by: who })
+        .update({ xero_exported_at: stamp, xero_exported_by: who,
+                  xero_unlocked_at: null, xero_unlocked_by: null })
         .in('id', rows.map(s=>s.id));
       if(error) throw error;
     }catch(e){
@@ -7789,7 +7870,7 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
           + e.message + '\n\nNothing has changed \u2014 try again.');
       go.disabled = false; xeroRender(); return;
     }
-    rows.forEach(s => { s.xeroExportedAt = stamp; });
+    rows.forEach(s => { s.xeroExportedAt = stamp; s.xeroUnlockedAt = null; });
 
     // Remember the highest number issued, so next time the window can offer
     // the one after it. Best effort: the sales are already stamped as
@@ -7824,7 +7905,8 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
 
   return {
     init, onLostSaleSaved,
-    saveDeliveryNote, saveInvoiceNo,
+    saveDeliveryNote, saveInvoiceNo, unlockSale, relockSale,
+    isLocked, lockBtn,
     xeroOpen, xeroClose, xeroSaveCodes, xeroDownload, xeroRefreshCount,
     xeroNumberBatch, xeroNextNo, xeroHasNumber,
     xeroWhyNot, xeroContactName, xeroUnmatched, xeroBuildCsv, xeroRowFor,
