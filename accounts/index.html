@@ -993,6 +993,42 @@ function setTrackFilter(t){
   renderTracker();
 }
 
+// Comparing two sales on one column. Numbers as numbers, everything else as
+// text. Split out so the two-level sort below can call it twice.
+function cmpSale(a, b, key){
+  if(key==='id'||key==='value'||key==='litres'||key==='price'||key==='cost')
+    return ((a[key]||0) - (b[key]||0));
+  const av = (a[key]||'')+'', bv = (b[key]||'')+'';
+  return av < bv ? -1 : av > bv ? 1 : 0;
+}
+
+// A date, or the order number - which runs the same way, being a counter.
+// These are already chronological, so no second level is worth applying.
+const DATE_LIKE = { id:1, date:1, deliveryDate:1 };
+
+// TWO levels, always, without anyone having to ask for it.
+//
+// Clicking Status used to give the right GROUPS with the dates inside them
+// jumbled. That is no use to somebody working down a list of what still has
+// to be invoiced: the pending ones are together, but you cannot read them in
+// the order the work happened. So whatever column is clicked, rows fall into
+// Ordered-date order inside it, newest first - and newest order number first
+// where two sales share a date.
+//
+// The second level does NOT flip with the first. Reversing Status swaps the
+// groups over; the dates inside each group still read newest-first, which is
+// what someone expects and not what a plain "* dir" would give them.
+function sortSales(rows, key, dir){
+  return rows.sort((a, b) => {
+    const first = cmpSale(a, b, key) * dir;
+    if(first !== 0) return first;
+    if(DATE_LIKE[key]) return (b.id||0) - (a.id||0);
+    const byDate = cmpSale(a, b, 'date');
+    if(byDate !== 0) return -byDate;
+    return (b.id||0) - (a.id||0);
+  });
+}
+
 function sortTrack(key){
   if(trackSort.key===key) trackSort.dir*=-1; else { trackSort.key=key; trackSort.dir=-1; }
   renderTracker();
@@ -1097,12 +1133,7 @@ function renderTracker(){
   document.getElementById('t-pending').textContent = pend;
 
   const k = trackSort.key, dir = trackSort.dir;
-  rows.sort((a,b)=>{
-    let av=a[k], bv=b[k];
-    if(k==='id'||k==='value'||k==='litres'||k==='price'||k==='cost') return ((av||0)-(bv||0))*dir;
-    av=(av||'')+''; bv=(bv||'')+'';
-    return av<bv?-dir:av>bv?dir:0;
-  });
+  sortSales(rows, k, dir);
 
   // Show which column the table is sorted by, and which way. Without this,
   // clicking a heading rearranges the rows and nothing on screen says what
@@ -1115,6 +1146,13 @@ function renderTracker(){
       if (th.dataset.label === undefined) th.dataset.label = th.textContent;
       th.textContent = th.dataset.label +
         (th.dataset.k === k ? (dir === 1 ? ' \u25B2' : ' \u25BC') : '');
+      th.title = th.dataset.k === k
+        ? 'Sorted by this column \u2014 click again to reverse it'
+        : (th.dataset.k === 'date'
+            ? 'Whatever column you sort by, rows run newest-first by this date '
+              + 'inside it \u2014 so Status gives you the pending ones together '
+              + 'AND in date order'
+            : 'Sort by this column');
     });
   }
 
