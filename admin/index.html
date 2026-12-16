@@ -421,6 +421,13 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 #sec-accounts .tbl td{padding:10px 14px;border-bottom:1px solid var(--gray-light);}
 #sec-accounts .tbl tr:last-child td{border-bottom:none;}
 #sec-accounts .tbl tr:hover td{background:#FAFAF8;}
+/* The sales tracker carries far more columns than the other tables here, and
+   three of them are typing boxes. At the shared 14px gutter the Invoice no.
+   column fell off the right-hand edge of a laptop screen. Tighter gutters
+   here only - the first and last keep theirs, so the table still has edges. */
+#sec-accounts .tbl.trk th,#sec-accounts .tbl.trk td{padding:10px 8px;}
+#sec-accounts .tbl.trk th:first-child,#sec-accounts .tbl.trk td:first-child{padding-left:14px;}
+#sec-accounts .tbl.trk th:last-child,#sec-accounts .tbl.trk td:last-child{padding-right:14px;}
 #sec-accounts .mono{font-family:var(--mono);font-weight:600;}
 
 #sec-accounts .upd-cell{display:flex;gap:5px;flex-wrap:wrap;}
@@ -1337,7 +1344,7 @@ font-family:var(--mono);margin-bottom:5px;}
             </div>
             <div id="cost-alarm" style="display:none;margin:0 0 10px;padding:10px 14px;background:var(--red-light);border:1px solid var(--red);border-left-width:4px;border-radius:8px;font-size:12.5px;color:var(--red-dark);font-weight:700;"></div>
             <div class="scroll-x">
-              <table class="tbl">
+              <table class="tbl trk">
                 <thead>
                   <tr>
                     <th data-k="id" onclick="AccountsApp.sortTrack('id')">Order</th>
@@ -5542,12 +5549,12 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
         : '<span style="color:var(--gray-text);">&mdash;</span>';
       const litresCell = locked
         ? (s.litres||0).toLocaleString()
-        : numBox(s, 'litres', (s.litres||0), 70, 'var(--gray-light)', '0');
+        : numBox(s, 'litres', (s.litres||0), 64, 'var(--gray-light)', '0');
       const priceCell = locked
         ? (s.priceTba
             ? '<span style="color:var(--amber);font-weight:700;">TBA</span>'
             : '$'+(s.price||0).toFixed(3))
-        : numBox(s, 'price', s.priceTba ? '' : (s.price||0).toFixed(3), 64,
+        : numBox(s, 'price', s.priceTba ? '' : (s.price||0).toFixed(3), 58,
                  s.priceTba ? 'var(--amber)' : 'var(--gray-light)', 'TBA');
       // BELOW COST. A rep swapping the sell and cost prices is the error this
     // catches: it happened once, and the invoice went out before anyone saw it.
@@ -5564,7 +5571,7 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
           : (needsCheck
               ? '<span style="color:var(--red);font-weight:800;">' + money2(s.cost) + '</span>'
               : money2(s.cost)))
-      : numBox(s, 'cost', costKnown ? Number(s.cost).toFixed(3) : '', 64,
+      : numBox(s, 'cost', costKnown ? Number(s.cost).toFixed(3) : '', 58,
                needsCheck ? 'var(--red)' : 'var(--gray-light)', '\u2014')
       ) + specialMark;
     const lossPill = needsCheck
@@ -5623,7 +5630,7 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
           + (escHtml(s.deliveryNote) || '&mdash;') + '</span>' + lockBtn(s)
         : '<input type="text" value="' + escHtml(s.deliveryNote) + '" placeholder="&mdash;"'
           + ' onchange="AccountsApp.saveDeliveryNote(\'' + s.id + '\', this)"'
-          + ' style="width:92px;padding:4px 6px;border:1px solid '
+          + ' style="width:84px;padding:4px 6px;border:1px solid '
           + (s.xeroUnlockedAt ? 'var(--amber)' : 'var(--gray-light)') + ';'
           + 'border-radius:5px;font-family:var(--mono);font-size:11px;outline:none;">'
           + lockBtn(s);
@@ -5639,7 +5646,7 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
           + (escHtml(s.invoiceNo) || '&mdash;') + '</span>' + lockBtn(s)
         : '<input type="text" value="' + escHtml(s.invoiceNo) + '" placeholder="&mdash;"'
           + ' onchange="AccountsApp.saveInvoiceNo(\'' + s.id + '\', this)"'
-          + ' style="width:92px;padding:4px 6px;border:1px solid '
+          + ' style="width:84px;padding:4px 6px;border:1px solid '
           + (String(s.invoiceNo||'').trim() && !s.xeroUnlockedAt
                ? 'var(--gray-light)' : 'var(--amber)') + ';'
           + 'border-radius:5px;font-family:var(--mono);font-size:11px;outline:none;">'
