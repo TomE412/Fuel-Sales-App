@@ -179,13 +179,31 @@ test.describe('the tracker itself', () => {
     const seen = {};
     for (const [name, boot] of [['accounts', bootAccounts], ['admin', bootAdmin]]){
       await boot(page);
+      // The colspan lives only on the "nothing to show" row, and once real
+      // rows load that row is gone - reading it off a loaded table got
+      // whatever the timing happened to leave behind, which is why this
+      // passed alone and failed in a full run. So ask for a search nothing
+      // can match: that is the state the row exists for.
       seen[name] = await page.evaluate(`(() => {
         const ths  = [...document.querySelectorAll('#track-body')][0]
                        .parentElement.querySelectorAll('th[data-k]');
         const keys = [...ths].map(t => t.dataset.k);
-        const span = [...document.querySelectorAll('#track-body td[colspan]')]
-                       .map(td => +td.getAttribute('colspan'))[0];
-        return { keys: keys, heads: ths.length, colspan: span };
+        // typeof, not window.AccountsApp: admin declares it with const at the
+        // top level of a script, which is script-scoped and never becomes a
+        // property of window. The bare name resolves; window.AccountsApp does
+        // not, and reading it took the accounts branch inside admin.
+        const draw = typeof AccountsApp !== 'undefined'
+          ? AccountsApp.renderTracker : renderTracker;
+        const box  = document.getElementById('track-search');
+        const held = box.value;
+        box.value = 'zzzz-no-such-customer-zzzz';
+        draw();
+        const cell = document.querySelector('#track-body td[colspan]');
+        const span = cell ? +cell.getAttribute('colspan') : undefined;
+        const msg  = cell ? cell.textContent.trim() : '';
+        box.value = held;
+        draw();
+        return { keys: keys, heads: ths.length, colspan: span, msg: msg };
       })()`);
       console.log(name + ': ' + JSON.stringify(seen[name]));
       // The order number is the sale's own id - every sale already had one,
@@ -193,6 +211,7 @@ test.describe('the tracker itself', () => {
       expect(seen[name].keys[0], name).toBe('id');
       // A colspan that disagrees with the heading count leaves the "no sales"
       // row short, which looks like a broken table.
+      expect(seen[name].msg, name).toMatch(/No sale matches/);
       expect(seen[name].colspan, name).toBe(seen[name].heads);
     }
     // Admin has no Invoiced column; everything up to it must match.

@@ -356,6 +356,8 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .lfld label{font-size:11px;font-weight:700;color:var(--gray-text);display:block;margin-bottom:5px;text-transform:uppercase;letter-spacing:0.04em;}
 .lfld input{width:100%;padding:10px 11px;background:var(--gray-light);border:1.5px solid var(--gray-border);border-radius:8px;font-family:var(--font);font-size:13px;outline:none;}
 .lfld input:focus{border-color:var(--red);background:#fff;}
+.lfld select{width:100%;padding:10px 11px;background:var(--gray-light);border:1.5px solid var(--gray-border);border-radius:8px;font-family:var(--font);font-size:13px;outline:none;}
+.lfld select:focus{border-color:var(--red);background:#fff;}
 .lreasons{display:flex;gap:6px;margin-bottom:4px;}
 .lrsn{flex:1;padding:9px 4px;text-align:center;border:1.5px solid var(--gray-border);border-radius:8px;cursor:pointer;background:#fff;user-select:none;font-size:12px;font-weight:700;color:var(--gray-text);}
 .lrsn.active{border-color:var(--red);background:var(--red-light);color:var(--red-dark);}
@@ -1335,6 +1337,10 @@ font-family:var(--mono);margin-bottom:5px;}
                 <span class="bk-chip" data-t="belowcost" onclick="AccountsApp.setTrackFilter('belowcost')" style="border-color:var(--red);color:var(--red);">&#9888; Below cost</span>
                 <input type="text" id="track-search" placeholder="Search customer..." oninput="AccountsApp.renderTracker()"
                   style="padding:6px 10px;border:1px solid var(--gray-light);border-radius:7px;font-family:inherit;font-size:12px;width:180px;outline:none;">
+                <button onclick="AccountsApp.addEntryOpen()" title="Enter a sale a rep never logged"
+                  style="padding:7px 13px;border:none;border-radius:7px;background:var(--green-dark);
+                         color:#fff;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;
+                         white-space:nowrap;">&#10133; Add entry</button>
                 <button id="xero-btn" onclick="AccountsApp.xeroOpen()" title="Build the Xero sales invoice CSV"
                   style="padding:7px 13px;border:none;border-radius:7px;background:var(--blue);color:#fff;
                          font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;">
@@ -1785,7 +1791,91 @@ font-family:var(--mono);margin-bottom:5px;}
       <!-- Lives INSIDE #sec-accounts deliberately: the table styling it uses
            is scoped "#sec-accounts .tbl", so the same markup at the end of
            the file would render an unstyled table. -->
-      <div class="lmodal" id="xero-modal">
+      <!-- ADD ENTRY - a sale a rep never logged -->
+<div class="lmodal" id="ae-modal">
+  <div class="lbox" style="max-width:580px;">
+    <h2>&#10133; Add a sale</h2>
+    <div class="lsub">For a sale that happened but never got logged.</div>
+    <div style="background:var(--green-light);border:1px solid var(--green-dark);border-radius:9px;
+                padding:10px;font-size:11px;line-height:1.55;color:var(--green-dark);margin-bottom:16px;">
+      It goes in as <b>delivered</b>, so it shows up in the Xero export straight away.
+      It is also flagged <b>back-entered</b>, so office entries can still be told
+      apart from what the reps logged themselves.
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <div class="lfld"><label>Date of sale</label><input type="date" id="ae-date"></div>
+      <div class="lfld"><label>Delivered on</label><input type="date" id="ae-deliv"></div>
+    </div>
+
+    <div class="lfld">
+      <label>Customer</label>
+      <input type="text" id="ae-cust" list="ae-custlist" autocomplete="off"
+             placeholder="Start typing — pick from the list where you can">
+      <datalist id="ae-custlist"></datalist>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <div class="lfld"><label>Where to</label>
+        <input type="text" id="ae-loc" placeholder="e.g. Marondera"></div>
+      <div class="lfld"><label>Sold by</label><select id="ae-rep"></select></div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <div class="lfld"><label>Product</label>
+        <select id="ae-fuel">
+          <option>Diesel</option><option>Petrol</option><option>Paraffin</option>
+        </select></div>
+      <div class="lfld"><label>Litres</label>
+        <input type="text" id="ae-litres" inputmode="decimal" placeholder="e.g. 10000"
+               oninput="AccountsApp.aeValue()"></div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <div class="lfld">
+        <label>Price / litre ($)</label>
+        <input type="text" id="ae-price" inputmode="decimal" placeholder="e.g. 1.420"
+               oninput="AccountsApp.aeValue()">
+        <label style="display:flex;align-items:center;gap:7px;margin-top:8px;cursor:pointer;
+                      text-transform:none;letter-spacing:0;font-weight:600;font-size:11.5px;">
+          <input type="checkbox" id="ae-tba" onchange="AccountsApp.aeTba()" style="width:auto;margin:0;">
+          Price still to be advised
+        </label>
+      </div>
+      <div class="lfld"><label>Cost / litre ($)</label>
+        <input type="text" id="ae-cost" inputmode="decimal" placeholder="leave empty if not known">
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
+      <div class="lfld"><label>Terms</label>
+        <select id="ae-term" onchange="AccountsApp.aeValue()">
+          <option>COD</option><option>7 days</option><option>14 days</option>
+          <option>21 days</option><option>30 days</option>
+        </select></div>
+      <div class="lfld"><label>Delivery note</label>
+        <input type="text" id="ae-dn" placeholder="optional"></div>
+      <div class="lfld"><label>Invoice no.</label>
+        <input type="text" id="ae-inv" placeholder="optional"></div>
+    </div>
+
+    <div style="background:var(--gray-light);border-radius:8px;padding:10px 12px;margin:2px 0;
+                font-size:13px;font-weight:700;display:flex;justify-content:space-between;">
+      <span>Value</span>
+      <span id="ae-value" style="font-family:var(--mono);">&mdash;</span>
+    </div>
+
+    <div id="ae-err" style="color:var(--red);font-size:12px;font-weight:700;
+                            margin-top:10px;min-height:16px;"></div>
+
+    <div class="lrow">
+      <button class="no" onclick="AccountsApp.addEntryClose()">Cancel</button>
+      <button class="go" id="ae-go" onclick="AccountsApp.addEntrySave()">Add the sale</button>
+    </div>
+  </div>
+</div>
+
+<div class="lmodal" id="xero-modal">
         <div class="lbox" style="max-width:720px;width:100%;">
           <h2>&#128228; Export to Xero</h2>
           <div class="lsub">
@@ -7584,6 +7674,225 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
     }finally{ input.disabled = false; }
   }
 
+  /* ---- Adding a sale a rep never logged -----------------------------------
+     Accounts invoices what was delivered, and the record of what was delivered
+     depends on a rep remembering to log it. When one forgets, the invoice
+     still has to go out - so the sale goes in from this end instead.
+
+     It is written as DELIVERED, because that is the whole point: it is being
+     keyed in so it can be invoiced, and anything else would mean a second
+     trip to mark it delivered. It is also flagged back_entered, which is what
+     lets an office entry be told apart from one a rep logged in the field.
+     Both count for volume; only one says anything about how often logging
+     gets missed.
+  ------------------------------------------------------------------------- */
+
+  let AE_REPS = [];
+
+  // Local parts, never toISOString(). Harare is UTC+2, so for the first two
+  // hours of every day an ISO date is still yesterday - which would make
+  // today's sale fail its own "not in the future" check.
+  function aeToday(){
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0')
+         + '-' + String(d.getDate()).padStart(2,'0');
+  }
+
+  // Terms decide when the money is due. COD is the day it went out.
+  function aeDue(deliveredOn, term){
+    const m = String(term).match(/\d+/);
+    const d = new Date(deliveredOn + 'T00:00:00');
+    d.setDate(d.getDate() + (m ? parseInt(m[0], 10) : 0));
+    return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0')
+         + '-' + String(d.getDate()).padStart(2,'0');
+  }
+
+  function aeNum(id){
+    const v = (document.getElementById(id).value||'').replace(/[,$\s]/g,'');
+    if(v === '') return null;
+    const n = Number(v);
+    return isFinite(n) ? n : NaN;
+  }
+
+  function aeValue(){
+    const l = aeNum('ae-litres'), p = aeNum('ae-price');
+    document.getElementById('ae-value').textContent =
+      (l && p && isFinite(l) && isFinite(p))
+        ? '$' + (l*p).toLocaleString(undefined,
+                {minimumFractionDigits:2, maximumFractionDigits:2})
+        : '\u2014';
+  }
+
+  function aeTba(){
+    const on = document.getElementById('ae-tba').checked;
+    const p  = document.getElementById('ae-price');
+    p.disabled = on;
+    if(on) p.value = '';
+    aeValue();
+  }
+
+  async function aeLoadPickers(){
+    const rep = document.getElementById('ae-rep');
+    if(!AE_REPS.length){
+      try{
+        // Admins sell fuel too, so they belong in this list beside the reps.
+        // Role is about permissions here, not about who does the selling.
+        const {data} = await sb.from('profiles')
+          .select('id,full_name').in('role',['rep','admin']).order('full_name');
+        AE_REPS = data || [];
+      }catch(_){ AE_REPS = []; }
+      rep.innerHTML = '<option value="">\u2014 pick who sold it \u2014</option>'
+        + AE_REPS.map(r => '<option value="' + r.id + '">'
+            + escHtml(r.full_name || '(unnamed)') + '</option>').join('');
+    }
+    const list = document.getElementById('ae-custlist');
+    if(!list.children.length){
+      try{
+        // The canonical names. Picking one here means the sale lands on the
+        // customer it belongs to, instead of becoming a near-miss spelling of
+        // them that every report then treats as somebody else.
+        const {data} = await sb.from('customer_locations')
+          .select('invoice_name').order('invoice_name');
+        list.innerHTML = (data||[]).map(c =>
+          '<option value="' + escHtml(c.invoice_name || '') + '">').join('');
+      }catch(_){}
+    }
+  }
+
+  async function addEntryOpen(){
+    const t = aeToday();
+    ['ae-date','ae-deliv'].forEach(id => document.getElementById(id).value = t);
+    ['ae-cust','ae-loc','ae-litres','ae-price','ae-cost','ae-dn','ae-inv']
+      .forEach(id => document.getElementById(id).value = '');
+    document.getElementById('ae-tba').checked = false;
+    document.getElementById('ae-price').disabled = false;
+    document.getElementById('ae-fuel').value = 'Diesel';
+    document.getElementById('ae-term').value = 'COD';
+    document.getElementById('ae-err').textContent = '';
+    document.getElementById('ae-value').textContent = '\u2014';
+    document.getElementById('ae-modal').classList.add('on');
+    await aeLoadPickers();
+  }
+
+  function addEntryClose(){
+    document.getElementById('ae-modal').classList.remove('on');
+  }
+
+  // Everything the form decides, with nothing live in it, so the rules can be
+  // tested. The bands are the database's own check constraints - breaking one
+  // does not warn, it rejects the insert outright.
+  function aeCheck(f, today){
+    if(!f.date)                 return 'Pick the date of the sale.';
+    if(f.date > today)          return 'That date is in the future.';
+    if(f.deliv > today)         return 'The delivered date is in the future.';
+    if(f.deliv < f.date)        return 'It cannot have been delivered before it was sold.';
+    if(f.cust.length < 3)       return 'The customer name needs at least 3 letters.';
+    // Every sale in the database has a rep on it - not one has ever gone in
+    // without. Rather than be the first to try it in the middle of an
+    // invoicing run, ask: it is one click, and it is the only thing that ties
+    // the sale to whoever actually made it.
+    if(!f.repId)                return 'Pick who sold it.';
+    if(!f.litres || !isFinite(f.litres) || f.litres <= 0)
+                                return 'Enter how many litres.';
+    if(f.litres > 40000)        return '40,000 litres is the most the database allows on one sale.';
+    if(!f.tba){
+      if(f.price === null || !isFinite(f.price))
+                                return 'Enter the price per litre, or tick TBA.';
+      if(f.price < 1 || f.price > 3)
+                                return 'The price per litre has to be between $1.00 and $3.00.';
+    }
+    if(f.cost !== null && (!isFinite(f.cost) || f.cost <= 0 || f.cost > 5))
+                                return 'The cost per litre has to be between $0.01 and $5.00.';
+    return null;
+  }
+
+  // The row that goes in. Split out from the save so the shape can be checked
+  // without writing anything: a column pairing the database refuses (a TBA
+  // price that is not exactly 0, say) fails the whole insert.
+  function aeRow(f, who, customerId, repName){
+      const row = {
+      rep_id: f.repId,
+      rep_name: repName || 'Unknown rep',
+      customer: f.cust,
+      customer_id: customerId,
+      location: f.loc || null,
+      sale_date: f.date,
+      delivery_date: f.deliv,
+      payment_term: f.term,
+      payment_due: aeDue(f.deliv, f.term),
+      fuel_type: f.fuel,
+      litres: f.litres,
+      price_per_litre: f.tba ? 0 : f.price,
+      price_tba: f.tba,
+      cost_price: f.cost,
+      status: 'delivered',
+      // Midday on the delivery date, not "now". Midday cannot slip into the
+      // day before or after whichever way the timezone is read.
+      delivered_at: new Date(f.deliv + 'T12:00:00').toISOString(),
+      paid: false,
+      back_entered: true,
+      back_entered_by: who
+    };
+    if(f.dn)  row.delivery_note_no = f.dn;
+    // An invoice number IS the sale being invoiced, so it ticks the box with
+    // it rather than asking anyone to record the same fact twice.
+    if(f.inv){ row.invoice_no = f.inv; row.invoiced = true; }
+    return row;
+  }
+
+  function aeRead(){
+    const v = id => (document.getElementById(id).value||'').trim();
+    const date = v('ae-date');
+    return {
+      date: date, deliv: v('ae-deliv') || date,
+      cust: v('ae-cust'), loc: v('ae-loc'), repId: v('ae-rep'),
+      fuel: v('ae-fuel'), term: v('ae-term'),
+      tba: document.getElementById('ae-tba').checked,
+      litres: aeNum('ae-litres'), price: aeNum('ae-price'), cost: aeNum('ae-cost'),
+      dn: v('ae-dn'), inv: v('ae-inv')
+    };
+  }
+
+  async function addEntrySave(){
+    const err = document.getElementById('ae-err');
+    const go  = document.getElementById('ae-go');
+    const f   = aeRead();
+
+    const bad = aeCheck(f, aeToday());
+    if(bad){ err.textContent = bad; return; }
+
+    go.disabled = true; go.textContent = 'Saving\u2026'; err.textContent = '';
+    try{
+      let cid = null;
+      try{
+        const {data:cl} = await sb.from('customer_locations')
+          .select('id').ilike('invoice_name', f.cust).limit(1).maybeSingle();
+        if(cl) cid = cl.id;
+      }catch(_){}
+
+      const rep = AE_REPS.find(r => String(r.id) === String(f.repId));
+      const {error} = await sb.from('sales')
+        .insert(aeRow(f, (currentProfile && currentProfile.full_name) || 'Accounts', cid, rep && rep.full_name));
+      if(error) throw error;
+
+      addEntryClose();
+      await fetchData();
+      xeroRefreshCount();
+    }catch(e){
+      const m = e.message || String(e);
+      // The delivery note and the invoice number are both unique in the
+      // database, so say WHICH one clashed rather than handing over Postgres's
+      // own wording about an index nobody has heard of.
+      err.textContent = (e.code === '23505' || /duplicate key/i.test(m))
+        ? (/invoice_no/.test(m)
+            ? 'Invoice number ' + f.inv + ' is already on another sale.'
+            : 'Delivery note ' + f.dn + ' is already on another sale.')
+        : 'Not saved \u2014 ' + m;
+    }finally{
+      go.disabled = false; go.textContent = 'Add the sale';
+    }
+  }
+
   /* ---- Correcting a sale's figures ----------------------------------------
      The litres a rep logs is an ORDER. What gets invoiced is what the truck
      actually delivered, and the two are not always the same number: a
@@ -8145,6 +8454,8 @@ function money2(v){ return '$' + Number(v).toFixed(3); }
     saveDeliveryNote, saveInvoiceNo, unlockSale, relockSale,
     saveFigure, showEditLog, numBox, figureChange, figureText,
     sortSales, cmpSale,
+    addEntryOpen, addEntryClose, addEntrySave, aeTba, aeValue,
+    aeCheck, aeRow, aeDue, aeToday,
     isLocked, lockBtn,
     xeroOpen, xeroClose, xeroSaveCodes, xeroDownload, xeroRefreshCount,
     xeroNumberBatch, xeroNextNo, xeroHasNumber,
