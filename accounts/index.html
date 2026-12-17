@@ -2391,6 +2391,11 @@ const XeroConn = (function(){
 
 const XeroExport = (function(){
   let settings = { account_code: '', tax_type: '', last_invoice_no: '' };
+
+  // The fold is rebuilt on every render; without this it would snap shut
+  // the moment the accountant pressed Number these.
+  let oldWayOpen = false;
+  function rememberOldWay(open){ oldWayOpen = !!open; }
   let batch = [];
 
   // app_name (what reps type) -> invoice_name (what the office bills under).
@@ -2583,10 +2588,15 @@ const XeroExport = (function(){
        +   stat('Value', '$' + money.toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2}))
        + '</div>';
 
+    // The CSV route is kept, but folded away. Xero's own import needs an
+    // invoice number in the file, which is the very drift this project
+    // exists to remove - so nobody should meet a number box by accident.
+    const startGuess = nextNo(settings.last_invoice_no) || '';
+    let oldWay = '';
+
     // Invoice numbers. Shown FIRST because it is the one thing the
     // accountant has to go and look up in Xero before exporting.
-    const startGuess = nextNo(settings.last_invoice_no) || '';
-    h += '<div style="border:1px solid '
+    oldWay += '<div style="border:1px solid '
        + (unnumbered.length ? 'var(--amber)' : 'var(--gray-border)')
        + ';border-radius:9px;padding:12px 14px;margin-bottom:14px;'
        + (unnumbered.length ? 'background:var(--amber-light);' : '') + '">'
@@ -2623,7 +2633,7 @@ const XeroExport = (function(){
     // The two Xero codes. Required on every line, so the download is
     // blocked until they are set - a CSV without them fails Xero's import
     // with a message the accountant would have to decode.
-    h += '<div style="border:1px solid '+(needCodes?'var(--red)':'var(--gray-border)')
+    oldWay += '<div style="border:1px solid '+(needCodes?'var(--red)':'var(--gray-border)')
        + ';border-radius:9px;padding:12px 14px;margin-bottom:14px;'
        + (needCodes?'background:var(--red-light);':'') + '">'
        + '<div style="font-size:12px;font-weight:700;margin-bottom:8px;">'
@@ -2669,14 +2679,12 @@ const XeroExport = (function(){
       h += '<div style="max-height:230px;overflow:auto;border:1px solid var(--gray-border);'
          + 'border-radius:9px;margin-bottom:6px;">'
          + '<table class="tbl" style="margin:0;"><thead><tr>'
-         + '<th>Invoice no.</th><th>Reference</th><th>Contact name as Xero will see it</th>'
+         + '<th>Reference</th><th>Contact name as Xero will see it</th>'
          + '<th style="text-align:right;">Litres</th><th style="text-align:right;">Value</th>'
          + '<th>Due</th></tr></thead><tbody>'
          + rows.map(s =>
              '<tr><td class="mono" style="font-weight:700;">'
-           + (hasNumber(s) ? escHtml(s.invoiceNo)
-                           : '<span style="color:var(--amber);">&#9888; none</span>') + '</td>'
-           + '<td class="mono">' + escHtml(s.deliveryNote) + '</td>'
+           + escHtml(s.deliveryNote) + '</td>'
            + '<td>' + escHtml(contactNameFor(s))
            + (isUnmatched(s) ? ' <span style="color:var(--amber);font-weight:700;">&#9888;</span>' : '')
            + '</td>'
@@ -2689,9 +2697,29 @@ const XeroExport = (function(){
          + '</tbody></table></div>';
     } else {
       h += '<div style="padding:22px;text-align:center;color:var(--gray-text);font-size:12.5px;">'
-         + 'Nothing is ready to export.<br>A sale needs to be delivered, have an agreed price '
-         + 'and have a delivery note typed in.<br>The invoice number is filled in here.</div>';
+         + 'Nothing is ready to send.<br>A sale needs to be delivered, have an agreed price '
+         + 'and have a delivery note typed in.<br>Xero issues the invoice number itself.</div>';
     }
+
+    h += '<details id="xero-oldway"' + (oldWayOpen ? ' open' : '')
+       + ' ontoggle="XeroExport.rememberOldWay(this.open)"'
+       + ' style="margin-top:10px;border-top:1px solid var(--gray-light);padding-top:10px;">'
+       + '<summary style="cursor:pointer;font-size:12px;font-weight:700;'
+       + 'color:var(--gray-text);">Old way: download a CSV instead</summary>'
+       + '<div style="margin-top:12px;">'
+       +   '<div style="font-size:11.5px;color:var(--gray-text);line-height:1.55;'
+       +   'margin-bottom:12px;">Only needed if the Xero link stops working. Xero\u2019s '
+       +   'import file has to carry an invoice number, so numbers get typed in here '
+       +   '\u2014 which is the very drift the Send button exists to avoid. '
+       +   'Use <b>Send to Xero</b> unless something is broken.</div>'
+       +   oldWay
+       +   '<div style="text-align:right;margin-top:4px;">'
+       +     '<button id="xero-go" onclick="XeroExport.download()" '
+       +     'style="padding:9px 16px;border:none;border-radius:8px;background:var(--blue);'
+       +     'color:#fff;font-family:inherit;font-size:12.5px;font-weight:700;'
+       +     'cursor:pointer;">Download CSV</button>'
+       +   '</div>'
+       + '</div></details>';
 
     document.getElementById('xero-body').innerHTML = h;
     const go = document.getElementById('xero-go');
@@ -2900,7 +2928,7 @@ const XeroExport = (function(){
 
   return { refreshCount, loadSettings, ready, qualifies, whyNot,
            open, close, render, saveCodes, download,
-           numberBatch, nextNo, hasNumber,
+           numberBatch, nextNo, hasNumber, rememberOldWay,
            contactNameFor, isUnmatched,
            buildCsv, rowFor, xeroDate, csvCell, HEADER,
            settings: () => settings,
@@ -6097,10 +6125,10 @@ function renderForecastChart(rows){
   <div class="lbox" style="max-width:720px;width:100%;">
     <h2>&#128228; Export to Xero</h2>
     <div class="lsub">
-      Builds Xero&rsquo;s own sales invoice file. Invoice numbers carry on from your
-      Xero sequence; the delivery note goes in the <b>Reference</b> field. Bring it in at
-      <b>Business &rsaquo; Invoices &rsaquo; Import</b>, as <b>DRAFT</b>, so you can
-      check each one before approving it.
+      Sends these straight into Xero as <b>draft</b> invoices. <b>Xero issues the
+      invoice number</b> &mdash; nothing here guesses one, which is what used to put the
+      two out of step. The delivery note goes in the <b>Reference</b> field. Check each
+      draft in Xero before approving it.
     </div>
 
     <div id="xero-conn" style="margin:12px 0 0;padding:10px 12px;border:1px solid var(--gray-light);border-radius:8px;font-size:12.5px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;"></div>
@@ -6115,10 +6143,6 @@ function renderForecastChart(rows){
         style="padding:10px 16px;border:1px solid var(--gray-light);border-radius:8px;
                background:#fff;font-family:inherit;font-size:13px;font-weight:700;
                cursor:pointer;">Cancel</button>
-      <button id="xero-go" onclick="XeroExport.download()"
-        style="padding:10px 18px;border:none;border-radius:8px;background:var(--blue);
-               color:#fff;font-family:inherit;font-size:13px;font-weight:700;
-               cursor:pointer;">Download CSV</button>
       <button id="xero-send-btn" onclick="XeroSend.go()"
         style="padding:10px 18px;border:none;border-radius:8px;background:var(--green-dark);
                color:#fff;font-family:inherit;font-size:13px;font-weight:700;

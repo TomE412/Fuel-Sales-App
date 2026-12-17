@@ -23,8 +23,16 @@ test.describe('sending invoices to Xero', () => {
     await expect(page.locator('#xero-send-btn'))
       .toHaveText(/send \d+ to xero|nothing to send|connect to xero first/i);
     await expect(page.locator('button:has-text("Customer matching")')).toBeVisible();
-    // The CSV route stays, deliberately, as the fallback.
-    // The CSV route stays as the fallback, whatever its label says today.
+    // The CSV route still exists as the fallback, but it is deliberately
+    // folded away: a visible 'start at invoice number' box is exactly the
+    // confusion this project removed. So it is present, not visible.
+    await expect(page.locator('#xero-oldway')).toBeVisible();
+    await expect(page.locator('#xero-go')).toBeAttached();
+    await expect(page.locator('#xero-go')).not.toBeVisible();
+    await expect(page.locator('#xero-start')).not.toBeVisible();
+
+    // ...and opening the fold brings it back.
+    await page.locator('#xero-oldway summary').click();
     await expect(page.locator('#xero-go')).toBeVisible();
 
     // Download needs invoice numbers typed in; Send does not, because Xero
