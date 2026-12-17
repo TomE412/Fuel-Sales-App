@@ -98,6 +98,47 @@ function whyNot(s: any): string | null {
 
 function money(n: any) { return Number(n) || 0; }
 
+// Today's date in Harare. Deliberately NOT toISOString(): the Edge Function
+// runs on UTC, and Harare is UTC+2, so between 10pm and midnight local that
+// would stamp yesterday's date onto a real invoice. en-CA formats YYYY-MM-DD.
+function harareToday(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Harare",
+    year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date());
+}
+
+// Add days to a plain YYYY-MM-DD, in UTC only, so no timezone can shift it.
+function addDays(ymd: string, days: number): string {
+  const [y, m, d] = String(ymd).split("-").map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d) + days * 86400000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return t.getUTCFullYear() + "-" + p(t.getUTCMonth() + 1) + "-" + p(t.getUTCDate());
+}
+
+// How many days the customer gets. The column is free text and some of it is
+// dirty - "7 days days", " days" - so the number is taken wherever it appears
+// rather than by matching whole phrases.
+//   "COD" -> 0   "14 days" -> 14   "7 days days" -> 7   " days" -> null
+function termDays(term: any): number | null {
+  const s = String(term ?? "").trim();
+  const n = s.match(/\d+/);
+  if (n) return Number(n[0]);
+  if (/cod/i.test(s)) return 0;
+  return null;
+}
+
+// Whole days between two plain dates. Only used to rescue a sale whose
+// payment_term is unreadable: whatever gap the tracker already worked out is
+// a better guess than assuming cash on delivery.
+function daysApart(from: any, to: any): number | null {
+  if (!from || !to) return null;
+  const a = Date.parse(String(from) + "T00:00:00Z");
+  const b = Date.parse(String(to)   + "T00:00:00Z");
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  return Math.round((b - a) / 86400000);
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
 
@@ -131,7 +172,7 @@ Deno.serve(async (req) => {
   const { data: sales, error: readErr } = await admin
     .from("sales")
     .select("id, customer, customer_id, location, fuel_type, litres, price_per_litre, "
-          + "price_tba, sale_date, delivery_date, payment_due, status, delivery_note_no, "
+          + "price_tba, sale_date, delivery_date, payment_due, payment_term, status, delivery_note_no, "
           + "xero_invoice_id, xero_sent_at, xero_exported_at, xero_unlocked_at")
     .in("id", batch);
 
@@ -144,6 +185,10 @@ Deno.serve(async (req) => {
   let pass;
   try { pass = await xeroPass(admin); }
   catch (e) { return say({ error: (e as Error).message }, 400); }
+
+  // Worked out once, so a run that straddles midnight cannot date half the
+  // batch today and half of it tomorrow.
+  const today = harareToday();
 
   const results: any[] = [];
 
@@ -177,10 +222,18 @@ Deno.serve(async (req) => {
                   money(s.litres).toLocaleString("en-GB") + " litres",
                   s.location || ""].filter(Boolean).join(" \u2014 ");
 
-    // Dates are taken as they are stored - plain YYYY-MM-DD. They are never
-    // put through a timezone conversion, which is how a date slips a day.
-    const invoiceDate = s.delivery_date || s.sale_date;
-    const dueDate     = s.payment_due || s.delivery_date || s.sale_date;
+    // The invoice is dated the day it is RAISED, not the day the fuel went
+    // out, because that is when Xero's books receive it. Tom's decision,
+    // 17 Dec 2026.
+    const invoiceDate = today;
+
+    // ...and the customer's terms therefore run from that date too, so an
+    // invoice is never created already overdue. A COD sale delivered a
+    // fortnight ago becomes due today, not a fortnight ago.
+    const days = termDays(s.payment_term)
+              ?? daysApart(s.delivery_date || s.sale_date, s.payment_due)
+              ?? 0;
+    const dueDate = addDays(invoiceDate, Math.max(0, days));
 
     const payload = {
       Type: "ACCREC",
