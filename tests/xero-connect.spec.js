@@ -22,11 +22,12 @@ test.describe('the Xero connection panel', () => {
     const strip = page.locator('#xero-conn');
     await expect(strip).toBeVisible();
 
-    // The view does not exist until the migration is run, so the honest
-    // answer at this point is "not connected" - not a crash, not a blank.
+    // Either state is correct - what must never happen is a blank strip or
+    // a crash. This deliberately accepts BOTH so the test does not go red
+    // the first time someone genuinely connects.
     const txt = (await strip.innerText()).toLowerCase();
-    expect(txt).toContain('not connected');
-    await expect(page.locator('#xero-conn-btn')).toHaveText(/connect to xero/i);
+    expect(txt).toMatch(/connected/);
+    await expect(page.locator('#xero-conn-btn')).toHaveText(/connect to xero|reconnect/i);
   });
 
   test('the module exposes exactly what the buttons call', async ({ page }) => {
@@ -68,5 +69,35 @@ test.describe('the Xero connection panel', () => {
     const found = await page.evaluate(() =>
       /api\.xero\.com\/api\.xro/.test(document.documentElement.innerHTML));
     expect(found).toBe(false);
+  });
+
+  test('the Xero credentials stay invisible to the apps', async ({ page }) => {
+    await signIn(page);
+    // xero_connection holds exactly one row. A signed-in admin - the most
+    // privileged person who uses these apps - must still see none of it.
+    const seen = await page.evaluate(async () => {
+      const t = await sb.from('xero_connection').select('*');
+      const o = await sb.from('xero_oauth_state').select('*');
+      return {
+        connectionRows: (t.data || []).length,
+        ticketRows:     (o.data || []).length,
+        anyTokenField:  (t.data || []).some(r => 'refresh_token' in r)
+      };
+    });
+    expect(seen).toEqual({ connectionRows: 0, ticketRows: 0, anyTokenField: false });
+  });
+
+  test('the status view tells the screen what it needs and nothing more', async ({ page }) => {
+    await signIn(page);
+    const row = await page.evaluate(async () => {
+      const s = await sb.from('xero_connection_status').select('*').maybeSingle();
+      return s.error ? { err: s.error.message } : s.data;
+    });
+    expect(row.err).toBeUndefined();
+    expect(Object.keys(row).sort()).toEqual([
+      'access_expires_at','connected','connected_at','connected_by','last_error','tenant_name'
+    ]);
+    expect('refresh_token' in row).toBe(false);
+    expect('access_token' in row).toBe(false);
   });
 });
