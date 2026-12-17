@@ -104,7 +104,29 @@ Deno.serve(async (req) => {
     return home("error", "No Xero organisation was granted. Press Connect again and tick the organisation.");
   }
 
-  const org = orgs[0];
+  // Xero's practice organisation is ALWAYS named "Demo Company (<region>)".
+  // Taking orgs[0] blindly connected the app to the demo company, because
+  // that is simply what Xero listed first - and nothing on screen said so.
+  // A real organisation always wins; the demo is used only if it is the
+  // only one granted.
+  const isDemo = (o: any) =>
+    String(o?.tenantName ?? "").trim().toLowerCase().startsWith("demo company");
+
+  const real = orgs.filter((o: any) => !isDemo(o));
+  const org  = real.length ? real[0] : orgs[0];
+
+  // If two REAL organisations were granted we cannot guess which is wanted.
+  // Say so plainly rather than pick one silently: the wrong organisation
+  // means invoices landing in another company's books.
+  const realNames = real.map((o: any) => o.tenantName).join(", ");
+
+  const note = real.length > 1
+    ? real.length + " organisations were granted (" + realNames + "). Using "
+      + org.tenantName + ". Disconnect the others in Xero if that is wrong."
+    : (orgs.length > 1
+        ? "Xero's demo company was also granted and has been ignored. Using "
+          + org.tenantName + "."
+        : null);
 
   const { error: saveErr } = await admin.from("xero_connection").update({
     tenant_id:         org.tenantId,
@@ -114,9 +136,7 @@ Deno.serve(async (req) => {
     access_expires_at: new Date(Date.now() + (Number(tokens.expires_in) || 1800) * 1000).toISOString(),
     connected_at:      new Date().toISOString(),
     connected_by:      ticket.created_by,
-    last_error:        orgs.length > 1
-      ? `More than one organisation was granted; using ${org.tenantName}.`
-      : null,
+    last_error:        note,
   }).eq("id", 1);
 
   if (saveErr) return home("error", "Connected to Xero but could not save it: " + saveErr.message);
