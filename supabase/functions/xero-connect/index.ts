@@ -18,14 +18,20 @@ const CLIENT_ID    = Deno.env.get("XERO_CLIENT_ID") ?? "";
 const REDIRECT_URI = Deno.env.get("XERO_REDIRECT_URI")
                   ?? `${SUPABASE_URL}/functions/v1/xero-callback`;
 
-// Least privilege. We create invoices, and only READ contacts and settings -
-// the app must never invent a Xero contact or a tax rate.
+// Least privilege, and granular on purpose.
+//
+// "accounting.transactions" is the scope every example on the internet
+// still shows. Xero DEPRECATED it and refuses it outright for apps created
+// on or after 2 March 2026, which is why the first attempt came back
+// invalid_scope. accounting.invoices is its replacement for our purposes,
+// and it is tighter: the old one also carried bank transactions, payments
+// and manual journals, none of which this app has any business touching.
 const SCOPES = [
   "openid", "profile", "email",
-  "accounting.transactions",
-  "accounting.contacts.read",
-  "accounting.settings.read",
-  "offline_access",
+  "accounting.invoices",        // create the sales invoice
+  "accounting.contacts.read",   // match customers - read only, never create
+  "accounting.settings.read",   // the chart of accounts and tax rates
+  "offline_access",             // stay connected without signing in daily
 ].join(" ");
 
 const CORS = {

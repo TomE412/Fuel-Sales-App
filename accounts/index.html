@@ -1873,6 +1873,423 @@ async function relockSale(id){
 // invoice. The tokens live in Supabase, in a table no app can read; all
 // this knows is whether a link exists and which organisation it points at.
 // ---------------------------------------------------------------------
+// ---------------------------------------------------------------------
+// Matching your customers to Xero's contacts.
+//
+// Xero files an invoice against a CONTACT. Hand it a name it does not
+// recognise and it does not ask - it quietly creates a second contact, and
+// that customer then has two statements. So the matching is done once, by
+// hand, here. Nothing in the app ever creates a Xero contact.
+// ---------------------------------------------------------------------
+const XeroMatch = (function(){
+
+  let customers = [];     // customer_locations
+  let contacts  = [];     // what Xero has
+  let byName    = {};     // normalised Xero name -> contact
+  let needNow   = null;   // ids with sales waiting to be invoiced
+  let onlyWaiting = true;
+  let search    = '';
+
+  function norm(s){
+    return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+
+  function open(){
+    document.getElementById('xmatch-modal').style.display = 'flex';
+    load();
+  }
+  function close(){
+    document.getElementById('xmatch-modal').style.display = 'none';
+    if (typeof XeroExport !== 'undefined') XeroExport.open();
+  }
+
+  function body(){ return document.getElementById('xmatch-body'); }
+
+  function note(msg, kind){
+    body().innerHTML = '<div style="padding:22px;text-align:center;font-size:13px;color:'
+      + (kind === 'bad' ? 'var(--red-dark)' : 'var(--gray-text)') + ';">' + msg + '</div>';
+  }
+
+  async function load(){
+    note('Reading your customers and your Xero contacts\u2026');
+
+    const cust = await sb.from('customer_locations')
+      .select('id, invoice_name, app_name, xero_contact_id, xero_contact_name')
+      .order('invoice_name');
+
+    if (cust.error){ note('Could not read the customer list: ' + cust.error.message, 'bad'); return; }
+    customers = cust.data || [];
+
+    // Which customers actually have something waiting to be invoiced. Those
+    // are the ones worth doing first; the rest can wait until they order.
+    const waiting = await sb.from('sales')
+      .select('customer_id')
+      .eq('status', 'delivered')
+      .not('delivery_note_no', 'is', null)
+      .is('xero_invoice_id', null);
+    needNow = new Set((waiting.data || []).map(r => r.customer_id).filter(v => v != null));
+
+    const res = await sb.functions.invoke('xero-lookup', { body: { what: 'contacts' } });
+    if (res.error){
+      let msg = res.error.message || 'Could not read your Xero contacts.';
+      try { const b = await res.error.context.json(); if (b && b.error) msg = b.error; } catch (_){}
+      note(msg, 'bad');
+      return;
+    }
+    contacts = (res.data && res.data.contacts) || [];
+    byName = {};
+    contacts.forEach(c => { byName[norm(c.name)] = c; });
+    render();
+  }
+
+  function rows(){
+    let list = customers;
+    if (onlyWaiting && needNow) list = list.filter(c => needNow.has(c.id));
+    if (search){
+      const q = norm(search);
+      list = list.filter(c => norm(c.invoice_name).indexOf(q) >= 0
+                           || norm(c.app_name).indexOf(q) >= 0);
+    }
+    // Unmatched first - they are the ones that stop an invoice.
+    return list.slice().sort((a, b) => {
+      const am = a.xero_contact_id ? 1 : 0, bm = b.xero_contact_id ? 1 : 0;
+      if (am !== bm) return am - bm;
+      return String(a.invoice_name || '').localeCompare(String(b.invoice_name || ''));
+    });
+  }
+
+  // An exact name match, ignoring case and punctuation. Offered in bulk
+  // because most of them will be exact, and ticking 140 boxes is nobody's
+  // idea of an afternoon.
+  function exactMatches(){
+    return customers.filter(c => !c.xero_contact_id && byName[norm(c.invoice_name)]);
+  }
+
+  function render(){
+    const list    = rows();
+    const unmatchedWaiting = customers.filter(
+      c => !c.xero_contact_id && needNow && needNow.has(c.id)).length;
+    const exact   = exactMatches().length;
+
+    let h = '';
+
+    h += '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">'
+       +   '<span style="font-size:12.5px;">'
+       +     (unmatchedWaiting
+              ? '<b style="color:var(--red-dark);">' + unmatchedWaiting + '</b> '
+                + (unmatchedWaiting === 1 ? 'customer has an invoice' : 'customers have invoices')
+                + ' waiting and no Xero contact'
+              : '<b style="color:var(--green-dark);">Everything waiting is matched.</b>')
+       +   '</span>'
+       +   '<span style="margin-left:auto;font-size:12px;color:var(--gray-text);">'
+       +     contacts.length + ' contacts in Xero</span>'
+       + '</div>';
+
+    if (exact){
+      h += '<div style="padding:10px 12px;border:1px solid var(--green-dark);'
+         + 'background:var(--green-light);border-radius:8px;margin-bottom:12px;'
+         + 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12.5px;">'
+         + '<span>' + exact + ' of these match a Xero contact name exactly.</span>'
+         + '<button onclick="XeroMatch.acceptExact()" style="margin-left:auto;padding:6px 12px;'
+         + 'border:none;border-radius:7px;background:var(--green-dark);color:#fff;'
+         + 'font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;">'
+         + 'Accept all ' + exact + '</button></div>';
+    }
+
+    h += '<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">'
+       +   '<input type="text" id="xmatch-search" placeholder="Search customer..." '
+       +     'value="' + escHtml(search) + '" oninput="XeroMatch.setSearch(this.value)" '
+       +     'style="padding:6px 10px;border:1px solid var(--gray-light);border-radius:7px;'
+       +     'font-family:inherit;font-size:12px;width:200px;outline:none;">'
+       +   '<label style="font-size:12px;display:flex;gap:6px;align-items:center;cursor:pointer;">'
+       +     '<input type="checkbox" ' + (onlyWaiting ? 'checked' : '')
+       +     ' onchange="XeroMatch.setOnlyWaiting(this.checked)"> only those with invoices waiting'
+       +   '</label>'
+       + '</div>';
+
+    h += '<datalist id="xero-contact-list">'
+       + contacts.map(c => '<option value="' + escHtml(c.name) + '"></option>').join('')
+       + '</datalist>';
+
+    if (!list.length){
+      h += '<div style="padding:20px;text-align:center;color:var(--gray-text);font-size:13px;">'
+         + 'Nothing to show.</div>';
+    } else {
+      h += '<div style="max-height:46vh;overflow:auto;border:1px solid var(--gray-light);'
+         + 'border-radius:8px;">';
+      list.forEach(c => {
+        const done = !!c.xero_contact_id;
+        h += '<div style="display:flex;gap:10px;align-items:center;padding:8px 10px;'
+           + 'border-bottom:1px solid var(--gray-light);flex-wrap:wrap;">'
+           +   '<span style="flex:none;width:16px;color:'
+           +     (done ? 'var(--green-dark)' : 'var(--gray-text)') + ';">'
+           +     (done ? '&#10003;' : '&#9675;') + '</span>'
+           +   '<span style="flex:1 1 180px;min-width:0;font-size:12.5px;">'
+           +     escHtml(c.invoice_name || '(no name)')
+           +     (needNow && needNow.has(c.id)
+                   ? ' <span style="color:var(--red-dark);font-size:11px;">waiting</span>' : '')
+           +   '</span>'
+           +   '<input type="text" list="xero-contact-list" '
+           +     'value="' + escHtml(c.xero_contact_name || '') + '" '
+           +     'placeholder="pick the Xero contact" '
+           +     'onchange="XeroMatch.pick(' + c.id + ', this.value, this)" '
+           +     'style="flex:1 1 220px;min-width:0;padding:6px 9px;border:1px solid '
+           +     (done ? 'var(--gray-light)' : 'var(--amber)')
+           +     ';border-radius:7px;font-family:inherit;font-size:12px;outline:none;">'
+           + '</div>';
+      });
+      h += '</div>';
+    }
+
+    body().innerHTML = h;
+  }
+
+  function setSearch(v){
+    search = v;
+    render();
+    const el = document.getElementById('xmatch-search');
+    if (el){ el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+  }
+  function setOnlyWaiting(v){ onlyWaiting = v; render(); }
+
+  async function write(cust, contact){
+    const { error } = await sb.from('customer_locations').update({
+      xero_contact_id:   contact ? contact.id   : null,
+      xero_contact_name: contact ? contact.name : null,
+      xero_matched_at:   contact ? new Date().toISOString() : null,
+      xero_matched_by:   contact ? (ACC_ME || 'Accounts') : null
+    }).eq('id', cust.id);
+    if (error) return error.message;
+    cust.xero_contact_id   = contact ? contact.id   : null;
+    cust.xero_contact_name = contact ? contact.name : null;
+    return null;
+  }
+
+  async function pick(custId, typed, el){
+    const cust = customers.find(c => c.id === custId);
+    if (!cust) return;
+
+    const name = String(typed || '').trim();
+    if (!name){
+      const err = await write(cust, null);
+      if (err) alert('Could not clear it: ' + err);
+      render();
+      return;
+    }
+
+    const hit = byName[norm(name)];
+    if (!hit){
+      alert('"' + name + '" is not one of your Xero contacts.\n\n'
+          + 'Pick a name from the list. If the customer genuinely is not in Xero '
+          + 'yet, add them in Xero first \u2014 this app will never create one, '
+          + 'because a contact created by mistake splits the customer\u2019s statement.');
+      if (el) el.value = cust.xero_contact_name || '';
+      return;
+    }
+
+    const err = await write(cust, hit);
+    if (err){
+      alert(err.indexOf('duplicate') >= 0 || err.indexOf('unique') >= 0
+        ? 'That Xero contact is already matched to another customer.\n\n'
+          + 'Two customers must not share one Xero contact \u2014 their invoices '
+          + 'would end up on the same statement.'
+        : 'Could not save it: ' + err);
+      if (el) el.value = cust.xero_contact_name || '';
+      return;
+    }
+    render();
+  }
+
+  async function acceptExact(){
+    const todo = exactMatches();
+    if (!todo.length) return;
+    if (!confirm('Match these ' + todo.length + ' customers to the Xero contact '
+               + 'with exactly the same name?')) return;
+
+    let done = 0; const failed = [];
+    for (const c of todo){
+      const err = await write(c, byName[norm(c.invoice_name)]);
+      if (err) failed.push(c.invoice_name); else done++;
+    }
+    render();
+    alert('Matched ' + done + '.' + (failed.length
+      ? '\n\nCould not match ' + failed.length + ':\n' + failed.slice(0, 10).join('\n')
+      : ''));
+  }
+
+  return { open, close, pick, acceptExact, setSearch, setOnlyWaiting };
+})();
+
+// ---------------------------------------------------------------------
+// Sending invoices to Xero.
+//
+// Xero creates each invoice as a DRAFT and issues its own number. We never
+// send a number. Nothing here decides what is ready - that is whyNot(), and
+// the server checks it all over again before it sends anything.
+// ---------------------------------------------------------------------
+const XeroSend = (function(){
+
+  const PER_RUN = 25;     // matches the cap in the xero-send function
+  let busy = false;
+
+  function body(){ return document.getElementById('xero-body'); }
+
+  function progress(done, total){
+    body().innerHTML =
+        '<div style="padding:30px 20px;text-align:center;">'
+      +   '<div style="font-size:15px;font-weight:700;margin-bottom:8px;">'
+      +     'Sending to Xero\u2026</div>'
+      +   '<div style="font-size:13px;color:var(--gray-text);">'
+      +     done + ' of ' + total + ' done</div>'
+      +   '<div style="margin:14px auto 0;max-width:280px;height:6px;background:var(--gray-light);'
+      +     'border-radius:3px;overflow:hidden;"><div style="height:100%;width:'
+      +     Math.round((done / Math.max(total, 1)) * 100) + '%;background:var(--green-dark);"></div></div>'
+      +   '<div style="font-size:11.5px;color:var(--gray-text);margin-top:12px;">'
+      +     'Please leave this window open.</div>'
+      + '</div>';
+  }
+
+  async function go(){
+    if (busy) return;
+
+    const rows = (typeof XeroExport !== 'undefined' ? XeroExport.batch() : []) || [];
+    if (!rows.length){
+      alert('There is nothing ready to invoice.');
+      return;
+    }
+
+    const value = rows.reduce((a, s) => a + (s.litres || 0) * (s.price || 0), 0);
+    if (!confirm(
+        'Create ' + rows.length + ' draft ' + (rows.length === 1 ? 'invoice' : 'invoices')
+        + ' in Xero?\n\n'
+        + 'Value: $' + value.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        + '\n\nThey arrive in Xero as DRAFTS. Nothing is sent to a customer '
+        + 'until you approve them in Xero.')) return;
+
+    busy = true;
+    let ids = rows.map(s => s.id);
+    const total = ids.length;
+    const all = [];
+    let stopped = null;
+
+    progress(0, total);
+
+    while (ids.length){
+      const chunk = ids.slice(0, PER_RUN);
+      const res = await sb.functions.invoke('xero-send', { body: { sale_ids: chunk } });
+
+      if (res.error){
+        let msg = res.error.message || 'The send failed.';
+        try { const b = await res.error.context.json(); if (b && b.error) msg = b.error; } catch (_){}
+        stopped = msg;
+        break;
+      }
+
+      const got = (res.data && res.data.results) || [];
+      all.push.apply(all, got);
+      ids = ids.slice(PER_RUN);
+      progress(all.length, total);
+    }
+
+    busy = false;
+    if (typeof fetchData === 'function') { try { await fetchData(); } catch (e) {} }
+    report(all, stopped, total);
+  }
+
+  function report(results, stopped, total){
+    const ok  = results.filter(r => r.ok);
+    const bad = results.filter(r => !r.ok);
+
+    let h = '';
+
+    if (stopped){
+      h += '<div style="padding:12px 14px;border:1px solid var(--red);background:var(--red-light);'
+         + 'border-radius:9px;margin-bottom:14px;font-size:12.5px;color:var(--red-dark);">'
+         + '<b>The run stopped.</b><br>' + escHtml(stopped)
+         + '<br><br>Anything already sent keeps its number and is out of the list. '
+         + 'The rest are untouched \u2014 press Send again when it is sorted.'
+         + '</div>';
+    }
+
+    h += '<div style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:16px;">'
+       +   '<div><div style="font-size:22px;font-weight:800;color:var(--green-dark);">'
+       +     ok.length + '</div><div style="font-size:11px;text-transform:uppercase;'
+       +     'letter-spacing:.05em;color:var(--gray-text);font-weight:700;">invoiced</div></div>'
+       +   (bad.length
+            ? '<div><div style="font-size:22px;font-weight:800;color:var(--amber-dark,var(--red-dark));">'
+              + bad.length + '</div><div style="font-size:11px;text-transform:uppercase;'
+              + 'letter-spacing:.05em;color:var(--gray-text);font-weight:700;">held back</div></div>'
+            : '')
+       + '</div>';
+
+    if (ok.length){
+      h += '<div style="border:1px solid var(--gray-light);border-radius:8px;margin-bottom:14px;'
+         + 'max-height:28vh;overflow:auto;">';
+      ok.forEach(r => {
+        h += '<div style="display:flex;gap:10px;padding:7px 11px;border-bottom:1px solid '
+           + 'var(--gray-light);font-size:12.5px;">'
+           + '<span style="color:var(--green-dark);">&#10003;</span>'
+           + '<span style="flex:1;">Sale ' + r.id + '</span>'
+           + '<span style="font-weight:700;">' + escHtml(r.invoiceNumber || 'draft') + '</span>'
+           + '</div>';
+        if (r.savedLocally === false){
+          h += '<div style="padding:6px 11px 9px 32px;font-size:11.5px;color:var(--red-dark);">'
+             + escHtml(r.why || '') + '</div>';
+        }
+      });
+      h += '</div>';
+    }
+
+    if (bad.length){
+      // Group by reason, so "9 are not matched" beats nine identical lines.
+      const by = {};
+      bad.forEach(r => { (by[r.why] = by[r.why] || []).push(r.id); });
+      h += '<div style="border:1px solid var(--amber);background:var(--amber-light);'
+         + 'border-radius:9px;padding:12px 14px;font-size:12.5px;">'
+         + '<div style="font-weight:700;margin-bottom:8px;">Held back, and why</div>';
+      Object.keys(by).forEach(why => {
+        h += '<div style="margin-bottom:6px;">&bull; <b>' + by[why].length + '</b> &mdash; '
+           + escHtml(why)
+           + '<div style="font-size:11px;color:var(--gray-text);margin-left:12px;">sale '
+           + by[why].slice(0, 12).join(', ') + (by[why].length > 12 ? '\u2026' : '') + '</div></div>';
+      });
+      if (Object.keys(by).some(w => /not matched|not linked/i.test(w))){
+        h += '<button onclick="XeroMatch.open()" style="margin-top:8px;padding:7px 13px;'
+           + 'border:none;border-radius:7px;background:var(--blue);color:#fff;'
+           + 'font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;">'
+           + 'Match those customers now</button>';
+      }
+      h += '</div>';
+    }
+
+    if (!ok.length && !bad.length && !stopped){
+      h += '<div style="padding:20px;text-align:center;color:var(--gray-text);">'
+         + 'Nothing was sent.</div>';
+    }
+
+    body().innerHTML = h;
+  }
+
+  // The CSV needs invoice numbers typed in and the account codes filled on
+  // the settings screen. This does not: Xero issues the number and the
+  // account comes from the product. So the two buttons disable for
+  // different reasons, and Send is often available when Download is not.
+  function syncButton(){
+    const b = document.getElementById("xero-send-btn");
+    if (!b) return;
+    const rows = (typeof XeroExport !== "undefined" ? XeroExport.batch() : []) || [];
+    const live = (typeof XeroConn !== "undefined") && XeroConn.connected();
+    b.disabled = !rows.length || !live;
+    b.style.opacity = b.disabled ? ".45" : "1";
+    b.style.cursor  = b.disabled ? "not-allowed" : "pointer";
+    b.textContent = !live        ? "Connect to Xero first"
+                  : !rows.length ? "Nothing to send"
+                  : "\u{1F4E4} Send " + rows.length + " to Xero";
+  }
+
+  return { go, report, syncButton };
+})();
+
 const XeroConn = (function(){
 
   // What Xero sent back, read once before the address bar is tidied up.
@@ -1918,6 +2335,8 @@ const XeroConn = (function(){
         + '<span>Not connected to Xero. The CSV download below works either way.</span>'
         + '<span style="margin-left:auto;">' + button('Connect to Xero') + '</span>';
     }
+  
+    if (typeof XeroSend !== 'undefined') XeroSend.syncButton();
   }
 
   async function load(){
@@ -1967,7 +2386,7 @@ const XeroConn = (function(){
     document.addEventListener('DOMContentLoaded', greet);
   else setTimeout(greet, 0);
 
-  return { load, connect, paint };
+  return { load, connect, paint, connected: () => !!(state && state.connected) };
 })();
 
 const XeroExport = (function(){
@@ -2282,6 +2701,7 @@ const XeroExport = (function(){
     go.textContent = !rows.length      ? 'Nothing to download'
                    : unnumbered.length ? 'Number them first'
                    : '\u2193 Download ' + rows.length + ' invoice' + (rows.length===1?'':'s');
+    if (typeof XeroSend !== 'undefined') XeroSend.syncButton();
   }
 
   function stat(label, v){
@@ -5687,6 +6107,10 @@ function renderForecastChart(rows){
     <div id="xero-body" style="margin:14px 0;"></div>
 
     <div style="display:flex;gap:9px;justify-content:flex-end;flex-wrap:wrap;">
+      <button onclick="XeroMatch.open()" title="Match your customers to Xero contacts"
+        style="margin-right:auto;padding:10px 16px;border:1px solid var(--gray-light);
+               border-radius:8px;background:#fff;font-family:inherit;font-size:13px;
+               font-weight:700;cursor:pointer;">Customer matching</button>
       <button onclick="XeroExport.close()"
         style="padding:10px 16px;border:1px solid var(--gray-light);border-radius:8px;
                background:#fff;font-family:inherit;font-size:13px;font-weight:700;
@@ -5694,7 +6118,29 @@ function renderForecastChart(rows){
       <button id="xero-go" onclick="XeroExport.download()"
         style="padding:10px 18px;border:none;border-radius:8px;background:var(--blue);
                color:#fff;font-family:inherit;font-size:13px;font-weight:700;
-               cursor:pointer;">Download</button>
+               cursor:pointer;">Download CSV</button>
+      <button id="xero-send-btn" onclick="XeroSend.go()"
+        style="padding:10px 18px;border:none;border-radius:8px;background:var(--green-dark);
+               color:#fff;font-family:inherit;font-size:13px;font-weight:700;
+               cursor:pointer;">&#128228; Send to Xero</button>
+    </div>
+  </div>
+</div>
+
+<div class="lmodal" id="xmatch-modal">
+  <div class="lbox" style="max-width:760px;width:100%;">
+    <h2>Customer matching</h2>
+    <div class="lsub">
+      Each customer has to point at one of your Xero contacts before it can be
+      invoiced. This app never creates a Xero contact &mdash; a contact made by
+      mistake splits that customer&rsquo;s statement in two.
+    </div>
+    <div id="xmatch-body" style="margin:14px 0;"></div>
+    <div style="display:flex;gap:9px;justify-content:flex-end;">
+      <button onclick="XeroMatch.close()"
+        style="padding:10px 18px;border:none;border-radius:8px;background:var(--blue);
+               color:#fff;font-family:inherit;font-size:13px;font-weight:700;
+               cursor:pointer;">Done</button>
     </div>
   </div>
 </div>
