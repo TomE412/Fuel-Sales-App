@@ -1868,6 +1868,108 @@ async function relockSale(id){
    price (never a TBA, which is stored as 0), has a delivery note, and has
    not been exported before.
 ================================================================= */
+// ---------------------------------------------------------------------
+// The live Xero link. This only CONNECTS - nothing here creates an
+// invoice. The tokens live in Supabase, in a table no app can read; all
+// this knows is whether a link exists and which organisation it points at.
+// ---------------------------------------------------------------------
+const XeroConn = (function(){
+
+  // What Xero sent back, read once before the address bar is tidied up.
+  const P        = new URLSearchParams(location.search);
+  const RETURNED = P.get('xero');
+  const WHY      = P.get('why') || '';
+  if (RETURNED) history.replaceState({}, '', location.pathname);
+
+  let state = null;
+
+  function dot(colour){
+    return '<span style="width:9px;height:9px;border-radius:50%;background:' + colour
+         + ';display:inline-block;flex:none;"></span>';
+  }
+
+  function button(label){
+    return '<button id="xero-conn-btn" onclick="XeroConn.connect()"'
+         + ' style="padding:6px 12px;border:none;border-radius:7px;background:var(--blue);'
+         + 'color:#fff;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;">'
+         + label + '</button>';
+  }
+
+  function paint(){
+    const el = document.getElementById('xero-conn');
+    if (!el) return;
+
+    if (state && state.connected){
+      const when = state.connected_at
+        ? fmtDate(String(state.connected_at).split('T')[0]) : '';
+      el.innerHTML =
+          dot('var(--green-dark)')
+        + '<span><b>Connected</b> to ' + escHtml(state.tenant_name || 'your Xero organisation')
+        + (when ? ' &middot; since ' + when : '')
+        + (state.connected_by ? ' &middot; by ' + escHtml(state.connected_by) : '')
+        + '</span>'
+        + '<span style="margin-left:auto;">' + button('Reconnect') + '</span>'
+        + (state.last_error
+            ? '<div style="flex-basis:100%;color:var(--red-dark);font-size:11.5px;">'
+              + escHtml(state.last_error) + '</div>' : '');
+    } else {
+      el.innerHTML =
+          dot('var(--gray-text)')
+        + '<span>Not connected to Xero. The CSV download below works either way.</span>'
+        + '<span style="margin-left:auto;">' + button('Connect to Xero') + '</span>';
+    }
+  }
+
+  async function load(){
+    const el = document.getElementById('xero-conn');
+    if (el) el.innerHTML = '<span style="color:var(--gray-text);">Checking the Xero link\u2026</span>';
+    try {
+      const { data, error } = await sb
+        .from('xero_connection_status').select('*').maybeSingle();
+      state = error ? null : data;
+    } catch (e) { state = null; }
+    paint();
+  }
+
+  async function connect(){
+    const btn = document.getElementById('xero-conn-btn');
+    if (btn){ btn.disabled = true; btn.textContent = 'Opening Xero\u2026'; }
+    try {
+      const { data, error } = await sb.functions.invoke('xero-connect', { body: {} });
+      if (error){
+        // Show Xero\u2019s or the server\u2019s own words, not a generic failure.
+        let msg = error.message || 'The connection could not be started.';
+        try { const b = await error.context.json(); if (b && b.error) msg = b.error; } catch (_){}
+        throw new Error(msg);
+      }
+      if (!data || !data.url) throw new Error('Xero sent no sign-in address back.');
+      location.href = data.url;
+    } catch (e){
+      alert('Could not start the Xero connection.\n\n' + (e.message || e));
+      if (btn){ btn.disabled = false; btn.textContent = 'Connect to Xero'; }
+    }
+  }
+
+  // What to say when Xero sends the browser back here.
+  function greet(){
+    if (!RETURNED) return;
+    if (RETURNED === 'connected'){
+      alert('Xero is connected.\n\nNothing is sent to Xero yet \u2014 this only proves the link works.');
+      try { XeroExport.open(); } catch (e) {}
+    } else if (RETURNED === 'cancelled'){
+      alert('The Xero connection was cancelled. Nothing changed.');
+    } else {
+      alert('Xero could not be connected.\n\n' + (WHY || 'No reason was given.'));
+    }
+  }
+
+  if (document.readyState === 'loading')
+    document.addEventListener('DOMContentLoaded', greet);
+  else setTimeout(greet, 0);
+
+  return { load, connect, paint };
+})();
+
 const XeroExport = (function(){
   let settings = { account_code: '', tax_type: '', last_invoice_no: '' };
   let batch = [];
@@ -2024,6 +2126,7 @@ const XeroExport = (function(){
   function open(){
     loadSettings().then(render);
     document.getElementById('xero-modal').style.display = 'flex';
+    XeroConn.load();
     document.getElementById('xero-body').innerHTML =
       '<div style="padding:24px;text-align:center;color:var(--gray-text);">Checking\u2026</div>';
   }
@@ -5580,6 +5683,7 @@ function renderForecastChart(rows){
       check each one before approving it.
     </div>
 
+    <div id="xero-conn" style="margin:12px 0 0;padding:10px 12px;border:1px solid var(--gray-light);border-radius:8px;font-size:12.5px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;"></div>
     <div id="xero-body" style="margin:14px 0;"></div>
 
     <div style="display:flex;gap:9px;justify-content:flex-end;flex-wrap:wrap;">
