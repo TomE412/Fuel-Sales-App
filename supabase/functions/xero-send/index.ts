@@ -98,19 +98,6 @@ function whyNot(s: any): string | null {
 
 function money(n: any) { return Number(n) || 0; }
 
-// "2026-12-16" -> "16 Dec 2026". Deliberately sliced out of the string rather
-// than put through a Date: a plain date parsed as UTC and then printed in
-// another timezone slides to the day before, which is exactly how a delivery
-// ends up dated a day early on a customer's invoice.
-const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-function prettyDate(ymd: any): string | null {
-  const m = String(ymd ?? "").match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!m) return null;
-  const mon = MONTHS[Number(m[2]) - 1];
-  if (!mon) return null;
-  return Number(m[3]) + " " + mon + " " + m[1];
-}
-
 // Today's date in Harare. Deliberately NOT toISOString(): the Edge Function
 // runs on UTC, and Harare is UTC+2, so between 10pm and midnight local that
 // would stamp yesterday's date onto a real invoice. en-CA formats YYYY-MM-DD.
@@ -231,15 +218,17 @@ Deno.serve(async (req) => {
     }
     if (!contactId) { results.push({ id: s.id, ok: false, why: contactWhy }); continue; }
 
-    const delivered = prettyDate(s.delivery_date || s.sale_date);
-
-    // Three ways back to the tracker from one invoice line: the Order number
-    // (the left-hand column of the tracker), the delivery note in Xero's
-    // Reference field, and the delivery date. Tom's call, 18 Dec 2026.
+    // Two ways back to the tracker from one invoice line: the Order number
+    // (the left-hand column of the tracker) and the delivery note, which
+    // Xero carries in its Reference field.
+    //
+    // The delivery date was deliberately TAKEN OFF, 18 Dec 2026. A delivery
+    // can be re-dated afterwards when something changes on the road, and a
+    // date already printed on a customer's invoice cannot be. The invoice
+    // date and the due date still carry the dates that matter.
     const desc = [s.fuel_type || "Fuel",
                   money(s.litres).toLocaleString("en-GB") + " litres",
                   s.location || ""].filter(Boolean).join(" \u2014 ")
-               + (delivered ? " (delivered " + delivered + ")" : "")
                + " \u2014 Order " + s.id;
 
     // The invoice is dated the day it is RAISED, not the day the fuel went
