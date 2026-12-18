@@ -1965,6 +1965,225 @@ const XeroMatch = (function(){
     return customers.filter(c => !c.xero_contact_id && byName[norm(c.invoice_name)]);
   }
 
+  // ---------------------------------------------------------------
+  // Adding a customer that Accounts has just opened in Xero.
+  //
+  // Xero is the master: the account, the TIN, the VAT number and the
+  // proper invoice name are all set up there, as they always have been.
+  // This only copies the name across and keeps the link, so a sale can
+  // find its way back to the right contact.
+  //
+  // It is deliberately one at a time. Xero holds 973 contacts against
+  // 221 fuel customers - suppliers, the accountants, staff - so pulling
+  // the lot would bury the customer list, the map and the route board
+  // under hundreds of records nobody sells fuel to.
+  // ---------------------------------------------------------------
+  let adding     = false;
+  let picked     = null;   // the Xero contact chosen
+  let addSearch  = '';
+  let addAppName = '';
+  let addTown    = '';
+  let addBusy    = false;
+
+  function startAdd(){
+    adding = true; picked = null;
+    addSearch = ''; addAppName = ''; addTown = '';
+    renderAdd();
+    const el = document.getElementById('xadd-search');
+    if (el) el.focus();
+  }
+  function cancelAdd(){ adding = false; picked = null; renderAdd(); }
+
+  function setAddSearch(v){
+    addSearch = v; picked = null; renderAdd();
+    const el = document.getElementById('xadd-search');
+    if (el){ el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+  }
+  function setAddField(k, v){
+    if (k === 'app')  addAppName = v;
+    if (k === 'town') addTown    = v;
+  }
+
+  function pickContact(id){
+    picked = contacts.find(c => c.id === id) || null;
+    // A sensible first guess at the short name: drop the company suffix.
+    if (picked && !addAppName){
+      addAppName = String(picked.name)
+        .replace(/\s*\(?(pvt|private)\)?\.?\s*(ltd|limited)\.?$/i, '')
+        .replace(/\s*(p\/l|\(pvt\)|ltd|limited|t\/a)\.?$/i, '')
+        .trim();
+    }
+    renderAdd();
+  }
+
+  // Which Xero contacts are offerable. One already linked to a customer is
+  // shown but barred: two customers sharing a Xero contact would land both
+  // their invoices on one statement.
+  function addHits(){
+    const q = norm(addSearch);
+    if (q.length < 2) return [];
+    const used = {};
+    customers.forEach(c => { if (c.xero_contact_id) used[c.xero_contact_id] = c.invoice_name; });
+    return contacts
+      .filter(c => norm(c.name).indexOf(q) >= 0)
+      .slice(0, 8)
+      .map(c => ({ c: c, usedBy: used[c.id] || null }));
+  }
+
+  function renderAdd(){
+    const el = document.getElementById('xmatch-add');
+    if (el) el.innerHTML = addPanelInner();
+  }
+
+  function addPanelInner(){
+    if (!adding){
+      return '<button onclick="XeroMatch.startAdd()" '
+           + 'style="padding:8px 14px;border:1px dashed var(--blue);border-radius:8px;'
+           + 'background:#fff;color:var(--blue);font-family:inherit;font-size:12.5px;'
+           + 'font-weight:700;cursor:pointer;">+ Add a customer from Xero</button>';
+    }
+
+    let h = '<div style="border:1px solid var(--blue);border-radius:9px;padding:12px 13px;'
+          + 'background:var(--blue-light,#f4f8ff);">'
+          + '<div style="font-size:13px;font-weight:800;margin-bottom:3px;">'
+          +   'Add a customer from Xero</div>'
+          + '<div style="font-size:11.5px;color:var(--gray-text);line-height:1.5;'
+          +   'margin-bottom:10px;">Open the account in Xero first, as usual. '
+          +   'Then find them here \u2014 the invoice name and the link come '
+          +   'straight from Xero, so nothing is typed twice.</div>';
+
+    h += '<input type="text" id="xadd-search" placeholder="Type part of the Xero name\u2026" '
+       + 'value="' + escHtml(addSearch) + '" oninput="XeroMatch.setAddSearch(this.value)" '
+       + 'style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid '
+       + 'var(--gray-light);border-radius:7px;font-family:inherit;font-size:12.5px;'
+       + 'outline:none;">';
+
+    if (!picked){
+      const hits = addHits();
+      if (norm(addSearch).length < 2){
+        h += '<div style="font-size:11.5px;color:var(--gray-text);padding:8px 2px;">'
+           + 'Type at least two letters.</div>';
+      } else if (!hits.length){
+        h += '<div style="font-size:12px;color:var(--red-dark);padding:8px 2px;line-height:1.5;">'
+           + 'No Xero contact matches that. If the account has only just been '
+           + 'created, press <b>Done</b> and open this window again \u2014 the '
+           + 'Xero list is read when the window opens.</div>';
+      } else {
+        h += '<div style="margin-top:8px;border:1px solid var(--gray-light);'
+           + 'border-radius:7px;overflow:hidden;background:#fff;">';
+        hits.forEach(function(x){
+          if (x.usedBy){
+            h += '<div style="padding:7px 10px;border-bottom:1px solid var(--gray-light);'
+               + 'font-size:12.5px;color:var(--gray-text);">' + escHtml(x.c.name)
+               + '<div style="font-size:11px;">already used by '
+               + escHtml(x.usedBy) + '</div></div>';
+          } else {
+            h += '<div onclick="XeroMatch.pickContact(\'' + x.c.id + '\')" '
+               + 'style="padding:8px 10px;border-bottom:1px solid var(--gray-light);'
+               + 'font-size:12.5px;cursor:pointer;">' + escHtml(x.c.name) + '</div>';
+          }
+        });
+        h += '</div>';
+      }
+    } else {
+      h += '<div style="margin-top:10px;padding:9px 11px;border:1px solid var(--green-dark);'
+         + 'background:var(--green-light);border-radius:7px;font-size:12.5px;">'
+         + '<div style="font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;'
+         + 'color:var(--gray-text);font-weight:700;">Invoice name, from Xero</div>'
+         + '<b>' + escHtml(picked.name) + '</b></div>';
+
+      h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;">'
+         +   '<label style="flex:1 1 200px;font-size:11.5px;font-weight:700;">'
+         +     'Short name for the reps'
+         +     '<input type="text" value="' + escHtml(addAppName) + '" '
+         +     'oninput="XeroMatch.setAddField(\'app\', this.value)" '
+         +     'style="width:100%;box-sizing:border-box;margin-top:3px;padding:7px 9px;'
+         +     'border:1px solid var(--gray-light);border-radius:7px;font-family:inherit;'
+         +     'font-size:12.5px;font-weight:400;outline:none;">'
+         +   '</label>'
+         +   '<label style="flex:1 1 140px;font-size:11.5px;font-weight:700;">'
+         +     'Town <span style="font-weight:400;color:var(--gray-text);">(optional)</span>'
+         +     '<input type="text" value="' + escHtml(addTown) + '" '
+         +     'oninput="XeroMatch.setAddField(\'town\', this.value)" '
+         +     'style="width:100%;box-sizing:border-box;margin-top:3px;padding:7px 9px;'
+         +     'border:1px solid var(--gray-light);border-radius:7px;font-family:inherit;'
+         +     'font-size:12.5px;font-weight:400;outline:none;">'
+         +   '</label>'
+         + '</div>';
+
+      h += '<div style="font-size:11px;color:var(--gray-text);margin-top:7px;line-height:1.5;">'
+         + 'The reps\u2019 search looks at the <b>invoice name</b>, so they will '
+         + 'find this customer by typing any word in it. The short name is what '
+         + 'ties up older sales typed in by hand.</div>';
+    }
+
+    h += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">'
+       +   '<button onclick="XeroMatch.cancelAdd()" style="padding:7px 13px;'
+       +     'border:1px solid var(--gray-light);border-radius:7px;background:#fff;'
+       +     'font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;">Cancel</button>'
+       +   '<button onclick="XeroMatch.doAdd()" ' + (picked && !addBusy ? '' : 'disabled ')
+       +     'style="padding:7px 15px;border:none;border-radius:7px;background:var(--green-dark);'
+       +     'color:#fff;font-family:inherit;font-size:12px;font-weight:700;'
+       +     'cursor:' + (picked && !addBusy ? 'pointer' : 'not-allowed') + ';'
+       +     'opacity:' + (picked && !addBusy ? '1' : '.45') + ';">'
+       +     (addBusy ? 'Adding\u2026' : 'Add customer') + '</button>'
+       + '</div></div>';
+
+    return h;
+  }
+
+  async function doAdd(){
+    if (!picked || addBusy) return;
+
+    // Guard against a second record for the same company. A duplicate would
+    // split that customer's history between two rows, and the reps would be
+    // offered both with no way to tell which is which.
+    const dup = customers.find(c => norm(c.invoice_name) === norm(picked.name));
+    if (dup){
+      alert('"' + picked.name + '" is already on the list.');
+      return;
+    }
+    if (customers.some(c => c.xero_contact_id === picked.id)){
+      alert('That Xero contact is already linked to another customer.');
+      return;
+    }
+
+    addBusy = true; renderAdd();
+
+    const row = {
+      invoice_name:      picked.name,
+      app_name:          String(addAppName).trim() || null,
+      town:              String(addTown).trim()    || null,
+      delivery_type:     'delivery',
+      match_status:      'unmatched',
+      xero_contact_id:   picked.id,
+      xero_contact_name: picked.name,
+      xero_matched_at:   new Date().toISOString(),
+      xero_matched_by:   (ACC_ME || 'Accounts')
+    };
+
+    const { data, error } = await sb.from('customer_locations')
+      .insert(row).select('id, invoice_name, app_name, xero_contact_id, xero_contact_name')
+      .single();
+
+    addBusy = false;
+
+    if (error){
+      alert('Could not add them: ' + error.message
+          + '\n\nNothing was saved. The account in Xero is untouched.');
+      renderAdd();
+      return;
+    }
+
+    customers.push(data);
+    const added = picked.name;
+    adding = false; picked = null; addSearch = ''; addAppName = ''; addTown = '';
+    render();
+    alert(added + ' is on the list and linked to Xero.\n\n'
+        + 'Reps will see them next time their app refreshes, and any sale '
+        + 'they log will invoice straight through.');
+  }
+
   function render(){
     const list    = rows();
     const unmatchedWaiting = customers.filter(
@@ -1972,6 +2191,9 @@ const XeroMatch = (function(){
     const exact   = exactMatches().length;
 
     let h = '';
+
+    h += '<div id="xmatch-add" style="margin-bottom:12px;">'
+       + addPanelInner() + '</div>';
 
     h += '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">'
        +   '<span style="font-size:12.5px;">'
@@ -2117,7 +2339,8 @@ const XeroMatch = (function(){
       : ''));
   }
 
-  return { open, close, pick, acceptExact, setSearch, setOnlyWaiting };
+  return { open, close, pick, acceptExact, setSearch, setOnlyWaiting,
+           startAdd, cancelAdd, setAddSearch, setAddField, pickContact, doAdd };
 })();
 
 // ---------------------------------------------------------------------
