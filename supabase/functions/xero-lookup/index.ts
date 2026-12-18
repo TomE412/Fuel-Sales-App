@@ -140,6 +140,25 @@ Deno.serve(async (req) => {
       });
     }
 
+    // The Products & Services list. An invoice line that carries an ItemCode
+    // is filed by Xero against that product, which is what stops the
+    // accountant re-coding every line by hand. SalesDetails is included
+    // because the item already knows its own account and tax - handy for
+    // checking ours agree with Xero's.
+    if (what === "items") {
+      const j = await xeroGet("Items", pass);
+      return say({
+        items: (j.Items ?? []).map((i: any) => ({
+          code:        i.Code,
+          name:        i.Name ?? null,
+          description: i.Description ?? i.SalesDetails?.Description ?? null,
+          isSold:      i.IsSold !== false,
+          accountCode: i.SalesDetails?.AccountCode ?? null,
+          taxType:     i.SalesDetails?.TaxType ?? null,
+        })).filter((i: any) => i.code),
+      });
+    }
+
     // Contacts, every page. summaryOnly keeps the payload small - all we
     // need is the id and the name.
     const out: any[] = [];
