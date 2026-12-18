@@ -2145,7 +2145,7 @@ const XeroSend = (function(){
       +     'border-radius:3px;overflow:hidden;"><div style="height:100%;width:'
       +     Math.round((done / Math.max(total, 1)) * 100) + '%;background:var(--green-dark);"></div></div>'
       +   '<div style="font-size:11.5px;color:var(--gray-text);margin-top:12px;">'
-      +     'Please leave this window open.</div>'
+      +     'Please leave this window open. A full batch can take a minute or two.</div>'
       + '</div>';
   }
 
@@ -2176,7 +2176,33 @@ const XeroSend = (function(){
 
     while (ids.length){
       const chunk = ids.slice(0, PER_RUN);
-      const res = await sb.functions.invoke('xero-send', { body: { sale_ids: chunk } });
+      // The send is given a hard ceiling. Without one, a function that never
+      // answers leaves this screen sitting on "Sending to Xero..." for ever -
+      // which is exactly what a stalled run looks like from here: frozen,
+      // with nothing said. 25 sales at ~1.1s pacing plus Xero's own latency
+      // comes to about a minute, so 150s is generous for a healthy run and
+      // still puts an end to a dead one.
+      //
+      // Giving up on the wait does NOT abandon the invoices. The function
+      // stamps xero_sent_at before it calls Xero, and a sale carrying that
+      // stamp is held back on the next run. So a timeout can never invoice
+      // the same sale twice - the worst case is one to check by hand.
+      let res;
+      try {
+        res = await Promise.race([
+          sb.functions.invoke('xero-send', { body: { sale_ids: chunk } }),
+          new Promise(function(_, rej){
+            setTimeout(function(){
+              rej(new Error('Xero did not answer within 150 seconds, so the run was '
+                + 'stopped. Nothing is lost. Check Xero for any draft that did get '
+                + 'through before sending these again.'));
+            }, 150000);
+          })
+        ]);
+      } catch (e) {
+        stopped = e.message || 'The send timed out.';
+        break;
+      }
 
       if (res.error){
         let msg = res.error.message || 'The send failed.';
