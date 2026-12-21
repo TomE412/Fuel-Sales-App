@@ -13663,6 +13663,23 @@ const PeopleApp = (() => {
   let AUDIT = [];
   let HAVE_COLUMNS = true;    // app_access / active exist (phase_e2 has been run)
   let HAVE_FUNCTION = true;   // manage-users is deployed
+
+  // Why this exists: when an Edge Function answers with a 4xx, supabase-js
+  // puts its own generic "Edge Function returned a non-2xx status code" in
+  // error.message and leaves the function's REAL message in error.context,
+  // which is the raw Response. It also sets data to null, so the
+  // "if (data && data.error)" check below it can never run.
+  //
+  // Read without this, every refusal looked identical and the one thing the
+  // user needed - WHY - was thrown away. A duplicate email address, a short
+  // password and a missing secret all produced the same useless sentence.
+  async function muError(error){
+    try{
+      const body = await error.context.json();
+      if(body && body.error) return new Error(body.error);
+    }catch(_){ /* not JSON - fall through to the generic message */ }
+    return new Error(error.message || 'The request was refused.');
+  }
   let pwTarget = null;
 
   // Which apps exist, and which roles the DATABASE will actually serve data
@@ -13735,7 +13752,7 @@ const PeopleApp = (() => {
     let people = null;
     try{
       const { data, error } = await sb.functions.invoke('manage-users', { body:{ action:'list' } });
-      if(error) throw error;
+      if(error) throw await muError(error);
       if(data && data.error) throw new Error(data.error);
       people = (data && data.people) || [];
       HAVE_FUNCTION = true;
@@ -14017,7 +14034,7 @@ const PeopleApp = (() => {
     try{
       const { data, error } = await sb.functions.invoke('manage-users',
         { body:{ action:'set_active', user_id:id, active:on } });
-      if(error) throw error;
+      if(error) throw await muError(error);
       if(data && data.error) throw new Error(data.error);
       await load();
     }catch(e){
@@ -14054,7 +14071,7 @@ const PeopleApp = (() => {
     try{
       const { data, error } = await sb.functions.invoke('manage-users',
         { body:{ action:'set_password', user_id:pwTarget.id, password:pw } });
-      if(error) throw error;
+      if(error) throw await muError(error);
       if(data && data.error) throw new Error(data.error);
       const who = pwTarget.full_name || 'they';
       closePw();
@@ -14095,7 +14112,7 @@ const PeopleApp = (() => {
     try{
       const { data, error } = await sb.functions.invoke('manage-users',
         { body:{ action:'create_person', full_name:name, email, password:pw, role } });
-      if(error) throw error;
+      if(error) throw await muError(error);
       if(data && data.error) throw new Error(data.error);
       closeAdd();
       alert(name + ' can now sign in with ' + email + '.\n\nTell them the password now — ' +
