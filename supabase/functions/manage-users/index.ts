@@ -54,7 +54,7 @@ const MIN_PASSWORD = 8;
 // for ever", only a duration.
 const FOREVER = "876000h";   // 100 years
 
-type Action = "list" | "set_password" | "create_person" | "set_active";
+type Action = "list" | "set_password" | "create_person" | "set_active" | "set_email";
 
 const VALID_ROLES = ["rep", "ops", "accounts", "admin"];
 
@@ -185,6 +185,38 @@ Deno.serve(async (req) => {
       }
 
       // -----------------------------------------------------------------
+      // Moving a login to a different email address.
+      //
+      // Supabase's dashboard no longer offers this, and editing auth.users
+      // by hand in the SQL editor is how people lock a colleague out: the
+      // address ALSO lives in auth.identities, and when the two disagree
+      // the password silently stops working. The admin API updates both,
+      // so it is the only safe route.
+      case "set_email": {
+        const id = body.user_id;
+        const email = (body.email ?? "").trim().toLowerCase();
+        if (!id) return json({ error: "user_id is required" }, 400);
+        if (!email || !email.includes("@")) {
+          return json({ error: "A real email address is required." }, 400);
+        }
+
+        const { data: target } = await admin.from("profiles")
+          .select("full_name").eq("id", id).maybeSingle();
+
+        // email_confirm: true applies the change immediately. Without it
+        // Supabase holds it pending a confirmation link nobody will click,
+        // and the person cannot sign in with EITHER address in the meantime.
+        const { error } = await admin.auth.admin.updateUserById(id, {
+          email, email_confirm: true,
+        });
+        if (error) return json({ error: error.message }, 400);
+
+        await log("email_changed", id, target?.full_name ?? null,
+                  "login moved to " + email);
+        return json({ ok: true, name: target?.full_name ?? null, email });
+      }
+
+      // -----------------------------------------------------------------
       case "create_person": {
         const email = (body.email ?? "").trim().toLowerCase();
         const pw = body.password ?? "";
@@ -255,7 +287,7 @@ Deno.serve(async (req) => {
       }
 
       default:
-        return json({ error: "action must be one of: list, set_password, create_person, set_active" }, 400);
+        return json({ error: "action must be one of: list, set_password, create_person, set_active, set_email" }, 400);
     }
   } catch (e) {
     return json({ error: (e as Error).message ?? String(e) }, 500);

@@ -2866,6 +2866,30 @@ font-family:var(--mono);margin-bottom:5px;}
   </div>
 </div>
 
+<!-- CHANGE EMAIL -->
+<div class="lmodal" id="pplem">
+  <div class="lbox">
+    <h2>Change email</h2>
+    <div class="lsub" id="pplem-who">&mdash;</div>
+    <div class="ppl-err" id="pplem-err"></div>
+    <div class="ppl-field">
+      <label>New email address</label>
+      <input type="email" id="pplem-value" autocomplete="off" spellcheck="false">
+      <div class="ppl-hint">This is the address they sign in with. Their
+        password does not change.</div>
+    </div>
+    <div style="background:var(--amber-light);border-radius:8px;padding:10px;font-size:11.5px;
+                line-height:1.55;color:var(--amber);font-weight:600;margin-bottom:16px;">
+      Tell them before they next sign in, or they will try the old address and
+      be turned away. Their sales and history are untouched.
+    </div>
+    <div style="display:flex;gap:10px;">
+      <button class="ppl-btn" style="flex:1;" onclick="PeopleApp.closeEmail()">Cancel</button>
+      <button class="gen-btn" style="flex:1;" id="pplem-save" onclick="PeopleApp.saveEmail()">Change email</button>
+    </div>
+  </div>
+</div>
+
 <!-- ADD A PERSON -->
 <div class="lmodal" id="ppladd">
   <div class="lbox">
@@ -13681,6 +13705,7 @@ const PeopleApp = (() => {
     return new Error(error.message || 'The request was refused.');
   }
   let pwTarget = null;
+  let emailTarget = null;
 
   // Which apps exist, and which roles the DATABASE will actually serve data
   // to in each one. A tick box opens the door; this is whether there is
@@ -13887,6 +13912,9 @@ const PeopleApp = (() => {
           '<button class="ppl-btn" onclick="PeopleApp.openPw(\'' + p.id + '\')"' +
             (HAVE_FUNCTION ? '' : ' disabled title="needs the manage-users function"') +
             '>Set password</button>' +
+          '<button class="ppl-btn" onclick="PeopleApp.openEmail(\'' + p.id + '\')"' +
+            (HAVE_FUNCTION ? '' : ' disabled title="needs the manage-users function"') +
+            '>Change email</button>' +
           (mine ? '' :
             '<button class="ppl-btn' + (off ? '' : ' danger') + '" onclick="PeopleApp.setActive(\'' +
             p.id + '\',' + (off ? 'true' : 'false') + ')"' +
@@ -14060,6 +14088,58 @@ const PeopleApp = (() => {
     document.getElementById('pplpw-value').value = '';
     pwTarget = null;
   }
+  // ---- email address ---------------------------------------------------
+  // Supabase's dashboard no longer lets you edit a login's email, and doing
+  // it by hand in SQL is how someone gets locked out: the address lives in
+  // auth.identities as well as auth.users, and if the two disagree the
+  // password stops working. This goes through the admin API, which keeps
+  // both in step.
+  function openEmail(id){
+    const p = PEOPLE.find(x => x.id === id);
+    if(!p) return;
+    emailTarget = p;
+    document.getElementById('pplem-who').textContent =
+      (p.full_name || 'this login') + (p.email ? ' · ' + p.email : '');
+    document.getElementById('pplem-value').value = p.email || '';
+    document.getElementById('pplem-err').textContent = '';
+    document.getElementById('pplem').classList.add('on');
+    setTimeout(() => document.getElementById('pplem-value').focus(), 50);
+  }
+  function closeEmail(){
+    document.getElementById('pplem').classList.remove('on');
+    document.getElementById('pplem-value').value = '';
+    emailTarget = null;
+  }
+  async function saveEmail(){
+    if(!emailTarget) return;
+    const err = document.getElementById('pplem-err');
+    const btn = document.getElementById('pplem-save');
+    const email = document.getElementById('pplem-value').value.trim().toLowerCase();
+    if(!email.includes('@') || email.length < 5){
+      err.textContent = 'That is not an email address.'; return;
+    }
+    if(email === (emailTarget.email || '').toLowerCase()){
+      err.textContent = 'That is already their address.'; return;
+    }
+    err.textContent = '';
+    btn.disabled = true; btn.textContent = 'Changing…';
+    try{
+      const { data, error } = await sb.functions.invoke('manage-users',
+        { body:{ action:'set_email', user_id:emailTarget.id, email } });
+      if(error) throw await muError(error);
+      if(data && data.error) throw new Error(data.error);
+      const who = emailTarget.full_name || 'They';
+      closeEmail();
+      alert(who + ' now signs in with ' + email + '.\n\n' +
+        'Their password has not changed. Tell them before they next sign in — ' +
+        'the old address will no longer work.');
+      await load();
+    }catch(e){
+      err.textContent = e.message || String(e);
+    }
+    btn.disabled = false; btn.textContent = 'Change email';
+  }
+
   async function savePw(){
     if(!pwTarget) return;
     const err = document.getElementById('pplpw-err');
@@ -14128,6 +14208,7 @@ const PeopleApp = (() => {
     init, load,
     toggleApp, setRole, setActive,
     openPw, closePw, savePw, copyLogin,
+    openEmail, closeEmail, saveEmail,
     openAdd, closeAdd, saveAdd,
     // exported for the browser tests
     _appsFor: appsFor, _defaultApps: defaultApps, _apps: APPS,
