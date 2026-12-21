@@ -244,10 +244,21 @@ Deno.serve(async (req) => {
         // The profile row is what every app actually reads. A login without
         // one can sign in and then see nothing, so it is made here in the
         // same breath rather than left to a separate step.
-        const { error: pErr } = await admin.from("profiles").insert({
+        //
+        // UPSERT, not insert. Something on this project already creates a
+        // starter profiles row when an auth user appears - almost certainly
+        // a trigger on auth.users, which is the standard Supabase pattern
+        // and is NOT in supabase/migrations. With a plain insert the primary
+        // key clashes, the function rolls the login back, and nobody can be
+        // added at all. That is exactly what happened on 21 Dec 2026.
+        //
+        // Upserting works whether that trigger is there or not: it creates
+        // the row when it is missing, and writes the real name and role over
+        // whatever the trigger guessed when it is not.
+        const { error: pErr } = await admin.from("profiles").upsert({
           id: newId, full_name: name, role,
           app_access: body.app_access ?? null, active: true,
-        });
+        }, { onConflict: "id" });
         if (pErr) {
           // Don't leave a login with no profile behind. Undo it.
           await admin.auth.admin.deleteUser(newId);
