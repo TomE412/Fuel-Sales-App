@@ -16,10 +16,10 @@ const FIXTURE = {
     { id: 'd9', full_name: 'Ray Gone',        phone: '0771111111', id_number: null,           active: false },
   ],
   vehicles: [
-    { id: 'v1', fleet_no: 'SH03', reg_no: 'AFJ 2570', default_driver_id: 'd1', default_trailer_id: 't1' },
-    { id: 'v2', fleet_no: 'SR01', reg_no: 'ACQ 3840', default_driver_id: null, default_trailer_id: null },
+    { id: 'v1', fleet_no: 'SH03', reg_no: 'AFJ 2570', default_driver_id: 'd1', default_trailer_id: 't1', active: true },
+    { id: 'v2', fleet_no: 'SR01', reg_no: 'ACQ 3840', default_driver_id: null, default_trailer_id: null, active: true },
   ],
-  trailers: [{ id: 't1', trailer_no: 'ST03', reg_no: 'AFJ 2731' }],
+  trailers: [{ id: 't1', trailer_no: 'ST03', reg_no: 'AFJ 2731', active: true }],
 };
 
 // A chainable stand-in for the Supabase client. Every write is recorded so the
@@ -32,16 +32,24 @@ window.confirm = function(m){ window.__confirms.push(m); return window.__confirm
 window.__fixture = ${JSON.stringify(FIXTURE)};
 window.__mkSb = function(){
   function chain(table){
-    const st = { table, patch: null, isUpdate: false };
+    // The filters are really applied. Without that the stub hands every row
+    // back whatever the query asked for, and a query like .eq('active',false)
+    // silently returns the active drivers too.
+    const st = { table, patch: null, isUpdate: false, where: [] };
     const o = {
-      select(){ return o; }, eq(){ return o; }, is(){ return o; }, order(){ return o; },
+      select(){ return o; },
+      eq(c, v){ st.where.push([c, v]); return o; },
+      is(c, v){ st.where.push([c, v]); return o; },
+      order(){ return o; },
       update(p){ st.isUpdate = true; st.patch = p; return o; },
       then(res){
         if (st.isUpdate){
           window.__writes.push({ table: st.table, patch: st.patch });
           return Promise.resolve({ data: [{ id: 'ok' }], error: null }).then(res);
         }
-        return Promise.resolve({ data: window.__fixture[st.table] || [], error: null }).then(res);
+        const rows = (window.__fixture[st.table] || []).filter(r =>
+          st.where.every(([c, v]) => (c === 'id' ? r.id === v : (r[c] === undefined ? null : r[c]) === v)));
+        return Promise.resolve({ data: rows, error: null }).then(res);
       },
     };
     return o;

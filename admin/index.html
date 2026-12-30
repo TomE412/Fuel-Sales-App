@@ -800,6 +800,9 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 #sec-logistics .drv-pastrow .nm{flex:1;min-width:0;font-size:13px;color:var(--text2);}
 #sec-logistics .drv-back{padding:5px 11px;background:#fff;color:var(--green-dark);border:1.5px solid var(--line);border-radius:7px;font-family:var(--font);font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;}
 #sec-logistics .drv-back:hover{border-color:var(--green);background:#F3FBF4;}
+#sec-logistics .trk-meta{font-size:12px;color:var(--text2);margin-bottom:5px;}
+#sec-logistics .trk-sub{font-size:12px;color:var(--muted);}
+#sec-logistics .trk-hint{display:block;font-size:10px;color:var(--muted);margin-top:5px;}
 
 /* ================= SHARED PIN-LOCK + PERFORMANCE-REPORT OVERLAYS ================= */
 /* Shell-level, not scoped to #sec-sales — #lock-screen has to be able to
@@ -2351,6 +2354,18 @@ font-family:var(--mono);margin-bottom:5px;}
             <div style="padding:14px;" id="drv-list"><div class="empty">Loading&hellip;</div></div>
             <div class="drv-pastbar" id="drv-pastbar"></div>
           </div>
+
+          <!-- ================= TRUCKS ================= -->
+          <div class="panel" style="margin-top:14px;">
+            <div class="ph">
+              <h2 style="color:var(--blue);">&#128667; Trucks</h2>
+              <span class="saved" id="sv-trk">Saved</span>
+              <button class="drv-add" onclick="LogisticsApp.openAddTruck()">+ Add a truck</button>
+            </div>
+            <div class="note">Skelsee&rsquo;s own trucks. To put a driver on one, use the Truck box on their card above &mdash; a truck added here shows up in those lists straight away. Hired-in trucks belong to their transporter and are not listed here.</div>
+            <div style="padding:14px;" id="trk-list"><div class="empty">Loading&hellip;</div></div>
+            <div class="drv-pastbar" id="trk-pastbar"></div>
+          </div>
         </div>
       </div>
 
@@ -2380,6 +2395,47 @@ font-family:var(--mono);margin-bottom:5px;}
             <button class="btn" style="background:var(--green);" onclick="LogisticsApp.saveNewDriver()">Add driver</button>
           </div>
           <div class="err" id="nd-err"></div>
+        </div>
+      </div>
+
+      <!-- ADD TRUCK MODAL -->
+      <div class="modal" id="trkadd">
+        <div class="mbox">
+          <h2>Add a truck</h2>
+          <div class="msub">The fleet number is how every screen refers to this truck, so get that one right.</div>
+          <div class="fld">
+            <label>Fleet number</label>
+            <input type="text" id="nt-fleet" autocomplete="off" placeholder="SH09 or SR07" oninput="LogisticsApp.truckFleetTyped()">
+          </div>
+          <div class="fld">
+            <label>Registration</label>
+            <input type="text" id="nt-reg" placeholder="AFJ 2570">
+          </div>
+          <div class="fld">
+            <label>Make and model</label>
+            <input type="text" id="nt-model" placeholder="VOLVO">
+          </div>
+          <div class="fld">
+            <label>Capacity in litres</label>
+            <input type="number" id="nt-cap" placeholder="40000">
+          </div>
+          <div class="fld">
+            <label>Used for</label>
+            <select id="nt-trip">
+              <option value="collection">Collection</option>
+              <option value="delivery">Delivery</option>
+            </select>
+          </div>
+          <div class="fld">
+            <label style="text-transform:none;letter-spacing:0;font-size:12px;">
+              <input type="checkbox" id="nt-pump" style="width:auto;vertical-align:middle;margin-right:7px;">Needs a pump unit
+            </label>
+          </div>
+          <div class="mrow">
+            <button class="btn ghost" onclick="LogisticsApp.closeAddTruck()">Cancel</button>
+            <button class="btn" style="background:var(--green);" onclick="LogisticsApp.saveNewTruck()">Add truck</button>
+          </div>
+          <div class="err" id="nt-err"></div>
         </div>
       </div>
     </div>
@@ -10588,22 +10644,32 @@ function drawFleet(){
      keyed by sale_id, and never touches any of this. That is the whole point:
      this screen is the ONLY place the standing version changes. */
   let DRIVERS=[], VEHICLES=[], TRAILERS=[], PAST=[], SHOW_PAST=false;
+  // The trucks panel. RIGS is the fleet with the detail the cards show;
+  // VEHICLES above stays exactly as it was, for the driver dropdowns.
+  let RIGS=[], PASTV=[], SHOW_PASTV=false;
 
   async function loadFleet(){
     try{
-      const [d,v,t]=await Promise.all([
-        sb.from('drivers').select('id,full_name,id_number,phone,active').is('contractor_id',null).order('full_name'),
+      const [d,v,t,past,rigs]=await Promise.all([
+        sb.from('drivers').select('id,full_name,id_number,phone').eq('active',true).is('contractor_id',null).order('full_name'),
         sb.from('vehicles').select('id,fleet_no,reg_no,default_driver_id,default_trailer_id').eq('active',true).is('contractor_id',null).order('fleet_no'),
-        sb.from('trailers').select('id,trailer_no,reg_no').eq('active',true).is('contractor_id',null).order('trailer_no')
+        sb.from('trailers').select('id,trailer_no,reg_no').eq('active',true).is('contractor_id',null).order('trailer_no'),
+        // The retired drivers, as their own read rather than by widening the
+        // one above. hire-truck.spec.js pins those three queries down by their
+        // exact select list to prove a hired rig can never reach this screen,
+        // and widening one made it match a different query altogether.
+        sb.from('drivers').select('id,full_name,phone,active').eq('active',false).is('contractor_id',null).order('full_name'),
+        sb.from('vehicles').select('id,fleet_no,reg_no,model,capacity_litres,needs_pump,default_trip_type,default_driver_id,default_trailer_id,active').is('contractor_id',null).order('fleet_no')
       ]);
-      // Retired drivers arrive in the same read and are split off here. They
-      // are kept OUT of DRIVERS so everything else on this screen - the cards,
-      // the truck dropdowns, the "(taken)" labels - behaves exactly as before.
-      const allDrv=d.data||[];
-      DRIVERS=allDrv.filter(x=>x.active===true);
-      PAST   =allDrv.filter(x=>x.active!==true);
-      VEHICLES=v.data||[]; TRAILERS=t.data||[];
+      DRIVERS=d.data||[]; VEHICLES=v.data||[]; TRAILERS=t.data||[];
+      // Kept apart from DRIVERS on purpose, so the cards, the truck dropdowns
+      // and the "(taken)" labels all behave exactly as they did before.
+      PAST=past.data||[];
+      const allRigs=rigs.data||[];
+      RIGS =allRigs.filter(x=>x.active===true);
+      PASTV=allRigs.filter(x=>x.active!==true);
       renderDrivers();
+      renderTruckList();
     }catch(e){
       const el=document.getElementById('drv-list');
       if(el) el.innerHTML='<div class="empty">Could not load the fleet: '+esc((e&&e.message)||e)+'</div>';
@@ -10769,6 +10835,164 @@ function drawFleet(){
     }catch(e){ alert('Could not bring them back:\n\n'+((e&&e.message)||e)); await loadFleet(); }
   }
 
+  /* ---- The trucks themselves ------------------------------------------
+     Read separately from the standing-allocation query above, which is
+     deliberately left alone: hire-truck.spec.js pins that one down by its
+     exact select list to prove a hired rig can never reach this screen.
+     This read carries the detail the cards need, active and retired alike. */
+  function renderTruckList(){
+    renderPastTrucks();
+    const el=document.getElementById('trk-list');
+    if(!el) return;
+    if(!RIGS.length){ el.innerHTML='<div class="empty">No trucks on file yet.</div>'; return; }
+    el.innerHTML=RIGS.map(function(v){
+      const drv=DRIVERS.find(d=>String(d.id)===String(v.default_driver_id));
+      const trl=TRAILERS.find(t=>String(t.id)===String(v.default_trailer_id));
+      const bits=[];
+      if(v.model) bits.push(esc(v.model));
+      if(v.capacity_litres) bits.push(Number(v.capacity_litres).toLocaleString('en-GB')+' litres');
+      if(v.default_trip_type) bits.push(esc(v.default_trip_type));
+      if(v.needs_pump) bits.push('needs a pump unit');
+      return '<div class="drv">'+
+        '<div class="drv-head">'+
+          '<div class="drv-name">'+esc(v.fleet_no)+(v.reg_no?' \u2014 '+esc(v.reg_no):'')+'</div>'+
+          '<button class="drv-rm" onclick="LogisticsApp.removeTruck(\''+v.id+'\')">Remove</button>'+
+        '</div>'+
+        (bits.length?'<div class="trk-meta">'+bits.join(' \u00b7 ')+'</div>':'')+
+        '<div class="trk-sub">Driver: '+(drv?esc(drv.full_name):'\u2014 none \u2014')+
+          '  \u00b7  Trailer: '+(trl?esc(trl.trailer_no):'\u2014 none \u2014')+
+          '<span class="trk-hint">Change these from the Drivers list above.</span></div>'+
+      '</div>';
+    }).join('');
+  }
+
+  function renderPastTrucks(){
+    const bar=document.getElementById('trk-pastbar');
+    if(!bar) return;
+    if(!PASTV.length){ bar.innerHTML=''; return; }
+    let h='<label><input type="checkbox"'+(SHOW_PASTV?' checked':'')+
+          ' onchange="LogisticsApp.togglePastTrucks(this.checked)"> Show past trucks ('+PASTV.length+')</label>';
+    if(SHOW_PASTV){
+      h+='<div class="drv-pasth">No longer in the fleet</div>'+
+         PASTV.map(function(v){ return '<div class="drv-pastrow"><div class="nm">'+
+           esc(v.fleet_no)+(v.reg_no?' \u2014 '+esc(v.reg_no):'')+
+           (v.model?' \u00b7 '+esc(v.model):'')+'</div>'+
+           '<button class="drv-back" onclick="LogisticsApp.restoreTruck(\''+v.id+'\')">Bring back</button>'+
+         '</div>'; }).join('');
+    }
+    bar.innerHTML=h;
+  }
+  function togglePastTrucks(on){ SHOW_PASTV=!!on; renderPastTrucks(); }
+
+  async function removeTruck(id){
+    const v=RIGS.find(x=>String(x.id)===String(id));
+    if(!v) return;
+    const drv=DRIVERS.find(d=>String(d.id)===String(v.default_driver_id));
+
+    // A truck still carrying an undelivered load is the case that really
+    // bites. The delivery board, the ops planner and the TV screen all read
+    // vehicles with active=true, so retiring one mid-load leaves those loads
+    // showing no truck at all. One query here beats a phone call from Munya
+    // afterwards. It is a courtesy check only - if it fails, the removal is
+    // still offered, just without the warning.
+    let out=0;
+    try{
+      const {data}=await sb.from('delivery_assignment')
+        .select('sale_id,sales!inner(delivered_at,cancelled_at)')
+        .eq('vehicle_id',id)
+        .is('sales.delivered_at',null)
+        .is('sales.cancelled_at',null);
+      out=(data||[]).length;
+    }catch(_){ out=0; }
+
+    let msg='Remove '+v.fleet_no+(v.reg_no?' ('+v.reg_no+')':'')+' from the fleet?\n\n'+
+            'It stops appearing anywhere a truck is picked. Loads it has already '+
+            'run keep their record.';
+    if(drv) msg+='\n\n'+drv.full_name+' is left with no truck.';
+    if(out) msg+='\n\nCAREFUL: this truck is on '+out+' load'+(out===1?'':'s')+
+      ' that '+(out===1?'has':'have')+' not been delivered yet. Put '+
+      (out===1?'it':'them')+' on another truck FIRST, or the delivery board will '+
+      'show '+(out===1?'that load':'those loads')+' with no truck on '+
+      (out===1?'it':'them')+'.';
+    msg+='\n\nYou can bring it back from \u201cShow past trucks\u201d.';
+    if(!confirm(msg)) return;
+    try{
+      // The standing crew goes with it. A retired truck still holding a driver
+      // would hand that driver straight back the day it returns, even if he has
+      // been on something else for a month.
+      await fleetSave('vehicles',id,{active:false,default_driver_id:null,default_trailer_id:null});
+      await loadFleet(); flash('sv-trk');
+    }catch(e){ alert('Could not remove it:\n\n'+((e&&e.message)||e)); await loadFleet(); }
+  }
+
+  async function restoreTruck(id){
+    const v=PASTV.find(x=>String(x.id)===String(id));
+    if(!v) return;
+    if(!confirm('Put '+v.fleet_no+' back in the fleet?\n\n'+
+                'It will need a driver and a trailer allocating again.')) return;
+    try{
+      await fleetSave('vehicles',id,{active:true});
+      await loadFleet(); flash('sv-trk');
+    }catch(e){ alert('Could not bring it back:\n\n'+((e&&e.message)||e)); await loadFleet(); }
+  }
+
+  function openAddTruck(){
+    ['nt-fleet','nt-reg','nt-model','nt-cap'].forEach(function(k){ document.getElementById(k).value=''; });
+    document.getElementById('nt-pump').checked=false;
+    document.getElementById('nt-trip').value='delivery';
+    document.getElementById('nt-err').textContent='';
+    document.getElementById('trkadd').classList.add('on');
+  }
+  function closeAddTruck(){ document.getElementById('trkadd').classList.remove('on'); }
+
+  // SH is a horse that goes out to collect; SR is a rigid that delivers.
+  // Guessing from the fleet number stops a wrong default that nobody would
+  // notice until the planner put the truck on the wrong sort of job.
+  function tripGuess(fleet){
+    const f=String(fleet||'').trim().toUpperCase();
+    if(f.indexOf('SH')===0) return 'collection';
+    if(f.indexOf('SR')===0) return 'delivery';
+    return null;
+  }
+  function truckFleetTyped(){
+    const g=tripGuess(document.getElementById('nt-fleet').value);
+    if(g) document.getElementById('nt-trip').value=g;
+  }
+
+  async function saveNewTruck(){
+    const err=document.getElementById('nt-err');
+    const fleet=document.getElementById('nt-fleet').value.trim().toUpperCase();
+    if(fleet.length<2){ err.textContent='Give it a fleet number, such as SH09.'; return; }
+    const capRaw=document.getElementById('nt-cap').value.trim();
+    const cap=parseInt(capRaw,10);
+    if(capRaw && (isNaN(cap)||cap<=0)){ err.textContent='Capacity must be a number of litres.'; return; }
+
+    // A fleet number already taken by a RETIRED truck is the confusing one:
+    // the database refuses it and nothing on screen explains why, because the
+    // truck holding that number is hidden.
+    const clash=PASTV.find(x=>String(x.fleet_no).toUpperCase()===fleet);
+    if(clash){ err.textContent=fleet+' is a past truck. Tick \u201cShow past trucks\u201d and bring it back instead.'; return; }
+
+    err.textContent='Saving\u2026';
+    try{
+      const {data,error}=await sb.from('vehicles').insert({
+        fleet_no:fleet,
+        reg_no:document.getElementById('nt-reg').value.trim()||null,
+        model:document.getElementById('nt-model').value.trim()||null,
+        capacity_litres:(capRaw&&!isNaN(cap))?cap:null,
+        needs_pump:document.getElementById('nt-pump').checked,
+        default_trip_type:document.getElementById('nt-trip').value||null,
+        active:true
+      }).select('id');
+      if(error) throw error;
+      if(!data||!data.length) throw new Error('the database would not accept it \u2014 only ops or an administrator can add a truck');
+      closeAddTruck(); await loadFleet(); flash('sv-trk');
+    }catch(e){
+      const m=((e&&e.message)||String(e));
+      err.textContent=/duplicate|unique/i.test(m) ? 'There is already a truck with that fleet number.' : m;
+    }
+  }
+
   function openAddDriver(){
     document.getElementById('nd-name').value='';
     document.getElementById('nd-phone').value='';
@@ -10805,6 +11029,8 @@ function drawFleet(){
     loadFleet, renderDrivers, saveDriver, setDriverTruck, setTruckTrailer,
     openAddDriver, closeAddDriver, saveNewDriver,
     removeDriver, restoreDriver, togglePast, renderPast,
+    renderTruckList, renderPastTrucks, togglePastTrucks,
+    removeTruck, restoreTruck, openAddTruck, closeAddTruck, saveNewTruck, truckFleetTyped,
     init, onShow, onLostSaleSaved,
     go, markDelivered,
     pickRoute, flipRoute,
