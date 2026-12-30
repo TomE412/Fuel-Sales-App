@@ -789,6 +789,17 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 #sec-logistics .drv-warn{font-size:11px;color:#8A5A00;background:#FFF8E6;border:1px solid #F3DFA8;border-radius:7px;padding:7px 9px;margin-top:9px;line-height:1.5;}
 #sec-logistics .drv-add{margin-left:10px;padding:7px 13px;background:var(--green);color:#fff;border:none;border-radius:7px;font-family:var(--font);font-size:12px;font-weight:700;cursor:pointer;}
 #sec-logistics .drv-add:hover{background:var(--green-dark);}
+#sec-logistics .drv-head{display:flex;align-items:center;gap:10px;margin-bottom:10px;}
+#sec-logistics .drv-head .drv-name{margin-bottom:0;flex:1;min-width:0;}
+#sec-logistics .drv-rm{padding:5px 11px;background:#fff;color:var(--red);border:1.5px solid var(--line);border-radius:7px;font-family:var(--font);font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;}
+#sec-logistics .drv-rm:hover{border-color:var(--red);background:#FFF4F4;}
+#sec-logistics .drv-pastbar{padding:0 14px 14px;}
+#sec-logistics .drv-pastbar label{font-size:12px;color:var(--text2);cursor:pointer;display:inline-flex;align-items:center;gap:7px;}
+#sec-logistics .drv-pasth{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;margin:16px 0 9px;}
+#sec-logistics .drv-pastrow{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;margin-bottom:7px;background:#FAFAF8;}
+#sec-logistics .drv-pastrow .nm{flex:1;min-width:0;font-size:13px;color:var(--text2);}
+#sec-logistics .drv-back{padding:5px 11px;background:#fff;color:var(--green-dark);border:1.5px solid var(--line);border-radius:7px;font-family:var(--font);font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;}
+#sec-logistics .drv-back:hover{border-color:var(--green);background:#F3FBF4;}
 
 /* ================= SHARED PIN-LOCK + PERFORMANCE-REPORT OVERLAYS ================= */
 /* Shell-level, not scoped to #sec-sales — #lock-screen has to be able to
@@ -2338,6 +2349,7 @@ font-family:var(--mono);margin-bottom:5px;}
             </div>
             <div class="note">The standing allocation &mdash; who normally drives what, and which trailer goes with that truck. Swapping a driver, truck or trailer while assigning one load is just for that load and never changes anything here.</div>
             <div style="padding:14px;" id="drv-list"><div class="empty">Loading&hellip;</div></div>
+            <div class="drv-pastbar" id="drv-pastbar"></div>
           </div>
         </div>
       </div>
@@ -10575,16 +10587,22 @@ function drawFleet(){
      A swap made while assigning one load is written to delivery_assignment,
      keyed by sale_id, and never touches any of this. That is the whole point:
      this screen is the ONLY place the standing version changes. */
-  let DRIVERS=[], VEHICLES=[], TRAILERS=[];
+  let DRIVERS=[], VEHICLES=[], TRAILERS=[], PAST=[], SHOW_PAST=false;
 
   async function loadFleet(){
     try{
       const [d,v,t]=await Promise.all([
-        sb.from('drivers').select('id,full_name,id_number,phone').eq('active',true).is('contractor_id',null).order('full_name'),
+        sb.from('drivers').select('id,full_name,id_number,phone,active').is('contractor_id',null).order('full_name'),
         sb.from('vehicles').select('id,fleet_no,reg_no,default_driver_id,default_trailer_id').eq('active',true).is('contractor_id',null).order('fleet_no'),
         sb.from('trailers').select('id,trailer_no,reg_no').eq('active',true).is('contractor_id',null).order('trailer_no')
       ]);
-      DRIVERS=d.data||[]; VEHICLES=v.data||[]; TRAILERS=t.data||[];
+      // Retired drivers arrive in the same read and are split off here. They
+      // are kept OUT of DRIVERS so everything else on this screen - the cards,
+      // the truck dropdowns, the "(taken)" labels - behaves exactly as before.
+      const allDrv=d.data||[];
+      DRIVERS=allDrv.filter(x=>x.active===true);
+      PAST   =allDrv.filter(x=>x.active!==true);
+      VEHICLES=v.data||[]; TRAILERS=t.data||[];
       renderDrivers();
     }catch(e){
       const el=document.getElementById('drv-list');
@@ -10606,6 +10624,7 @@ function drawFleet(){
   }
 
   function renderDrivers(){
+    renderPast();
     const el=document.getElementById('drv-list');
     if(!el) return;
     if(!DRIVERS.length){ el.innerHTML='<div class="empty">No drivers on file yet.</div>'; return; }
@@ -10631,7 +10650,10 @@ function drawFleet(){
         : '<div class="drv-ro">Allocate a truck first</div>';
 
       return '<div class="drv">'+
-        '<div class="drv-name">'+esc(d.full_name)+'</div>'+
+        '<div class="drv-head">'+
+          '<div class="drv-name">'+esc(d.full_name)+'</div>'+
+          '<button class="drv-rm" onclick="LogisticsApp.removeDriver(\''+d.id+'\')">Remove</button>'+
+        '</div>'+
         '<div class="drv-g">'+
           '<div class="drv-f"><label>Phone</label>'+
             '<input type="tel" value="'+esc(d.phone||'')+'" placeholder="077..." '+
@@ -10689,6 +10711,64 @@ function drawFleet(){
     }catch(e){ alert('Could not save that:\n\n'+((e&&e.message)||e)); await loadFleet(); }
   }
 
+  /* ---- Retiring a driver ---------------------------------------------
+     Never a delete. delivery_assignment.driver_id records who drove every
+     past load, so removing the row would either be refused by the database
+     or blank that history out. active=false takes them out of every list
+     and every picker while the record itself stays put.
+
+     full_name is UNIQUE on the table, so a retired driver still holds their
+     name - re-typing it into "Add a driver" is refused. "Bring back" is the
+     way back, and that is why it exists.                                 */
+  function renderPast(){
+    const bar=document.getElementById('drv-pastbar');
+    if(!bar) return;
+    if(!PAST.length){ bar.innerHTML=''; return; }
+    let h='<label><input type="checkbox"'+(SHOW_PAST?' checked':'')+
+          ' onchange="LogisticsApp.togglePast(this.checked)"> Show past drivers ('+PAST.length+')</label>';
+    if(SHOW_PAST){
+      h+='<div class="drv-pasth">No longer driving</div>'+
+         PAST.map(function(d){ return '<div class="drv-pastrow"><div class="nm">'+
+           esc(d.full_name)+(d.phone?' \u2014 '+esc(d.phone):'')+'</div>'+
+           '<button class="drv-back" onclick="LogisticsApp.restoreDriver(\''+d.id+'\')">Bring back</button>'+
+         '</div>'; }).join('');
+    }
+    bar.innerHTML=h;
+  }
+  function togglePast(on){ SHOW_PAST=!!on; renderPast(); }
+
+  async function removeDriver(id){
+    const d=DRIVERS.find(x=>String(x.id)===String(id));
+    if(!d) return;
+    const trucks=VEHICLES.filter(v=>String(v.default_driver_id)===String(id));
+    let msg='Remove '+d.full_name+' from the drivers list?\n\n'+
+            'They stop appearing anywhere a driver is picked. Loads they have '+
+            'already driven keep their name.';
+    if(trucks.length) msg+='\n\n'+trucks.map(function(v){return v.fleet_no;}).join(' and ')+
+      (trucks.length>1?' are left with no standing driver.':' is left with no standing driver.');
+    msg+='\n\nYou can bring them back from \u201cShow past drivers\u201d.';
+    if(!confirm(msg)) return;
+    try{
+      // The truck is cleared FIRST. If that half fails the driver is still
+      // active and the screen is unchanged - the safe way round to fail. The
+      // other order would leave a live truck pointing at a hidden driver.
+      for(const v of trucks) await fleetSave('vehicles',v.id,{default_driver_id:null});
+      await fleetSave('drivers',id,{active:false});
+      await loadFleet(); flash('sv-drv');
+    }catch(e){ alert('Could not remove them:\n\n'+((e&&e.message)||e)); await loadFleet(); }
+  }
+
+  async function restoreDriver(id){
+    const d=PAST.find(x=>String(x.id)===String(id));
+    if(!d) return;
+    if(!confirm('Put '+d.full_name+' back on the drivers list?\n\n'+
+                'They will need a truck allocating again.')) return;
+    try{
+      await fleetSave('drivers',id,{active:true});
+      await loadFleet(); flash('sv-drv');
+    }catch(e){ alert('Could not bring them back:\n\n'+((e&&e.message)||e)); await loadFleet(); }
+  }
+
   function openAddDriver(){
     document.getElementById('nd-name').value='';
     document.getElementById('nd-phone').value='';
@@ -10724,6 +10804,7 @@ function drawFleet(){
   return {
     loadFleet, renderDrivers, saveDriver, setDriverTruck, setTruckTrailer,
     openAddDriver, closeAddDriver, saveNewDriver,
+    removeDriver, restoreDriver, togglePast, renderPast,
     init, onShow, onLostSaleSaved,
     go, markDelivered,
     pickRoute, flipRoute,

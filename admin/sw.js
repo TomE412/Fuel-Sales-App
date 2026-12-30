@@ -3,7 +3,7 @@
 // Adapted from ops/sw.js — same cache-first strategy with an
 // offline-navigate fallback.
 // ============================================================
-const CACHE = 'admin-v42';
+const CACHE = 'admin-v43';
 
 // THIS worker's own app, worked out from where the worker itself lives.
 //
